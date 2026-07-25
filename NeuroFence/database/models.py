@@ -297,3 +297,27 @@ class ScanSummaryRecord:
     id: int | None = None
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+#  Generated Report DTO
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+@dataclass
+class GeneratedReportRecord:
+    """Represents a row in the ``generated_reports`` table.
+
+    Attributes:
+        scan_id:       Foreign key referencing ``scan_summary.id``.
+        filename:      Report file name, e.g. ``"NF_Report_model_1_20260725.pdf"``.
+        report_type:   Export format — ``"PDF"``, ``"JSON"``, or ``"CSV"``.
+        generated_at:  ISO timestamp of report generation.
+        filepath:      Absolute path to the generated report file.
+        id:            Auto-incremented primary key (``None`` before insertion).
+    """
+
+    scan_id: int
+    filename: str
+    report_type: str
+    generated_at: str
+    filepath: str
+    id: int | None = None

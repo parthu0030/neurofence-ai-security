@@ -14,6 +14,7 @@ from pathlib import Path
 from config.settings import Paths
 from database.models import (
     ActivationHistoryRecord,
+    GeneratedReportRecord,
     ModelInspectionRecord,
     ModelRecord,
     PromptHistoryRecord,
@@ -153,6 +154,10 @@ class DatabaseManager:
             from database.scan_summary import ScanSummaryRepository
 
             ScanSummaryRepository(self._db_path).create_table()
+
+            from database.generated_reports import GeneratedReportsRepository
+
+            GeneratedReportsRepository(self._db_path).create_table()
 
     # ── Write operations ─────────────────────────────────────────────
 
@@ -494,3 +499,32 @@ class DatabaseManager:
         repo = ScanSummaryRepository(self._db_path)
         return repo.delete(scan_id)
 
+    # ── Generated Report operations ──────────────────────────────────
+
+    def insert_generated_report(self, record: GeneratedReportRecord) -> int:
+        """Insert a generated report record and return its row ID."""
+        from database.generated_reports import GeneratedReportsRepository
+
+        repo = GeneratedReportsRepository(self._db_path)
+        return repo.insert(record)
+
+    def get_all_generated_reports(self) -> list[GeneratedReportRecord]:
+        """Return all generated report records ordered newest first."""
+        from database.generated_reports import GeneratedReportsRepository
+
+        repo = GeneratedReportsRepository(self._db_path)
+        return repo.get_all()
+
+    def get_generated_reports_with_info(self) -> list[dict]:
+        """Return generated reports joined with scan and model metadata."""
+        from database.generated_reports import GeneratedReportsRepository
+
+        repo = GeneratedReportsRepository(self._db_path)
+        return repo.get_with_scan_info()
+
+    def delete_generated_report(self, report_id: int) -> bool:
+        """Delete a generated report record by primary key."""
+        from database.generated_reports import GeneratedReportsRepository
+
+        repo = GeneratedReportsRepository(self._db_path)
+        return repo.delete(report_id)

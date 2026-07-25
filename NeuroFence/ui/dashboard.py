@@ -32,6 +32,7 @@ from ui.prompt_panel import PromptPanel
 from ui.activation_panel import ActivationPanel
 from ui.history_page import ScanHistoryPage
 from ui.comparison_page import ComparisonPage
+from ui.reports_page import ReportsPage
 from ui.sidebar import SidebarWidget
 from ui.statusbar import StatusBarWidget
 
@@ -58,6 +59,7 @@ class DashboardWindow(QWidget):
         "activations": 2,
         "history": 3,
         "comparison": 4,
+        "reports": 5,
     }
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -118,6 +120,10 @@ class DashboardWindow(QWidget):
         # Page 4 — Multi-Scan Comparison
         self.comparison_page = ComparisonPage()
         self._stack.addWidget(self.comparison_page)  # index 4
+
+        # Page 5 — Reports
+        self.reports_page = ReportsPage()
+        self._stack.addWidget(self.reports_page)  # index 5
 
         right_col.addWidget(self._stack, stretch=1)
 
@@ -210,6 +216,8 @@ class DashboardWindow(QWidget):
                 self.history_page.refresh_data()
             elif page_key == "comparison":
                 self.comparison_page.refresh_scans_list()
+            elif page_key == "reports":
+                self.reports_page.refresh_data()
             elif page_key == "dashboard":
                 self.activity.refresh_scans()
                 self.highlights_card.refresh_highlights()

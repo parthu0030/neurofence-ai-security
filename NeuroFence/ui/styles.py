@@ -804,4 +804,163 @@ QPushButton#CompareBtn:hover {{
 """
 
 
+# ═══════════════════════════════════════════════════════════════════════════
+#  Reports page
+# ═══════════════════════════════════════════════════════════════════════════
 
+REPORTS_STYLESHEET: str = f"""
+#ReportsPanelContainer {{
+    background-color: {_T.bg_dark};
+}}
+#ReportsCard, #ReportsHistoryCard, #ReportsGenerateCard {{
+    background-color: {_T.bg_panel};
+    border: 1px solid {_T.border};
+    border-radius: 12px;
+}}
+#ReportsSectionTitle {{
+    color: {_T.text_primary};
+    font-size: 16px;
+    font-weight: 700;
+}}
+#ReportsSubTitle {{
+    color: {_T.text_secondary};
+    font-size: 12px;
+    font-weight: 500;
+}}
+QComboBox#ScanSelectorComboReports {{
+    background-color: {_T.bg_input};
+    border: 1px solid {_T.border};
+    border-radius: 8px;
+    padding: 10px 14px;
+    color: {_T.text_primary};
+    font-size: 13px;
+    font-weight: 600;
+    min-width: 320px;
+}}
+QComboBox#ScanSelectorComboReports:hover {{
+    border-color: {_T.accent};
+}}
+QComboBox#ScanSelectorComboReports QAbstractItemView {{
+    background-color: {_T.bg_panel};
+    border: 1px solid {_T.border};
+    color: {_T.text_primary};
+    selection-background-color: {_T.accent_glow};
+    padding: 4px;
+}}
+QPushButton#ExportPdfBtn {{
+    background: qlineargradient(
+        x1:0, y1:0, x2:1, y2:0,
+        stop:0 {_T.danger}, stop:1 #dc2626
+    );
+    color: #ffffff;
+    border: none;
+    border-radius: 10px;
+    padding: 12px 28px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+}}
+QPushButton#ExportPdfBtn:hover {{
+    background: qlineargradient(
+        x1:0, y1:0, x2:1, y2:0,
+        stop:0 #dc2626, stop:1 {_T.danger}
+    );
+}}
+QPushButton#ExportPdfBtn:disabled {{
+    background-color: {_T.bg_input};
+    color: {_T.text_muted};
+    border: 1px solid {_T.border};
+}}
+QPushButton#ExportJsonBtn {{
+    background: qlineargradient(
+        x1:0, y1:0, x2:1, y2:0,
+        stop:0 {_T.accent}, stop:1 {_T.accent_light}
+    );
+    color: #ffffff;
+    border: none;
+    border-radius: 10px;
+    padding: 12px 28px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+}}
+QPushButton#ExportJsonBtn:hover {{
+    background: qlineargradient(
+        x1:0, y1:0, x2:1, y2:0,
+        stop:0 {_T.accent_hover}, stop:1 {_T.accent}
+    );
+}}
+QPushButton#ExportJsonBtn:disabled {{
+    background-color: {_T.bg_input};
+    color: {_T.text_muted};
+    border: 1px solid {_T.border};
+}}
+QPushButton#ExportCsvBtn {{
+    background: qlineargradient(
+        x1:0, y1:0, x2:1, y2:0,
+        stop:0 {_T.success}, stop:1 #16a34a
+    );
+    color: #ffffff;
+    border: none;
+    border-radius: 10px;
+    padding: 12px 28px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+}}
+QPushButton#ExportCsvBtn:hover {{
+    background: qlineargradient(
+        x1:0, y1:0, x2:1, y2:0,
+        stop:0 #16a34a, stop:1 {_T.success}
+    );
+}}
+QPushButton#ExportCsvBtn:disabled {{
+    background-color: {_T.bg_input};
+    color: {_T.text_muted};
+    border: 1px solid {_T.border};
+}}
+QPushButton#ReportActionBtn {{
+    background-color: {_T.bg_input};
+    color: {_T.text_primary};
+    border: 1px solid {_T.border};
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-size: 11px;
+    font-weight: 600;
+}}
+QPushButton#ReportActionBtn:hover {{
+    background-color: {_T.bg_hover};
+    border-color: {_T.accent};
+}}
+QTableWidget#ReportsHistoryTable {{
+    background-color: transparent;
+    border: none;
+    gridline-color: {_T.border};
+    font-size: 12px;
+}}
+QTableWidget#ReportsHistoryTable::item {{
+    padding: 10px 12px;
+    border-bottom: 1px solid {_T.border};
+}}
+QTableWidget#ReportsHistoryTable::item:selected {{
+    background-color: {_T.accent_glow};
+}}
+QTableWidget#ReportsHistoryTable QHeaderView::section {{
+    background-color: {_T.bg_panel_alt};
+    color: {_T.text_secondary};
+    border: none;
+    border-bottom: 1px solid {_T.border};
+    padding: 8px 12px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+}}
+#ReportStatusLabel {{
+    font-size: 12px;
+    font-weight: 600;
+}}
+#ReportInfoLabel {{
+    color: {_T.text_muted};
+    font-size: 11px;
+}}
+"""

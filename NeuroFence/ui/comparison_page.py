@@ -251,7 +251,6 @@ class ComparisonPage(QWidget):
             # Col 0: Metric Name
             m_item = QTableWidgetItem(item.field_name)
             m_item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
-            m_item.setStyleSheet("font-weight: 600;")
             self.table.setItem(row_idx, 0, m_item)
 
             # Col 1: Scan A
