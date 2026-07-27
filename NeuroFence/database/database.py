@@ -40,15 +40,43 @@ class DatabaseManager:
     def __init__(self, db_path: Path | str | None = None) -> None:
         self._db_path = Path(db_path) if db_path else _DB_PATH
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
+
+        # Lazy-cached repository instances (one per DatabaseManager lifetime)
+        self._scan_summary_repo: ScanSummaryRepository | None = None
+        self._activation_repo: ActivationHistoryRepository | None = None
+        self._reports_repo: GeneratedReportsRepository | None = None
+
         self._create_tables()
 
     # ── Connection helper ────────────────────────────────────────────
 
     def _connect(self) -> sqlite3.Connection:
-        """Return a new connection with row-factory enabled."""
+        """Return a new connection with row-factory and pragmas enabled."""
         conn = sqlite3.connect(str(self._db_path))
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
         return conn
+
+    # ── Cached repository accessors ──────────────────────────────────
+
+    def _get_scan_summary_repo(self) -> "ScanSummaryRepository":
+        if self._scan_summary_repo is None:
+            from database.scan_summary import ScanSummaryRepository
+            self._scan_summary_repo = ScanSummaryRepository(self._db_path)
+        return self._scan_summary_repo
+
+    def _get_activation_repo(self) -> "ActivationHistoryRepository":
+        if self._activation_repo is None:
+            from database.activation_history import ActivationHistoryRepository
+            self._activation_repo = ActivationHistoryRepository(self._db_path)
+        return self._activation_repo
+
+    def _get_reports_repo(self) -> "GeneratedReportsRepository":
+        if self._reports_repo is None:
+            from database.generated_reports import GeneratedReportsRepository
+            self._reports_repo = GeneratedReportsRepository(self._db_path)
+        return self._reports_repo
 
     # ── Schema ───────────────────────────────────────────────────────
 
@@ -350,19 +378,13 @@ class DatabaseManager:
         self, records: list[ActivationHistoryRecord]
     ) -> None:
         """Bulk-insert activation summaries via the dedicated repository."""
-        from database.activation_history import ActivationHistoryRepository
-
-        repo = ActivationHistoryRepository(self._db_path)
-        repo.insert_batch(records)
+        self._get_activation_repo().insert_batch(records)
 
     def get_activation_history(
         self, prompt_id: int
     ) -> list[ActivationHistoryRecord]:
         """Return activation records for a given prompt ID."""
-        from database.activation_history import ActivationHistoryRepository
-
-        repo = ActivationHistoryRepository(self._db_path)
-        return repo.get_by_prompt(prompt_id)
+        return self._get_activation_repo().get_by_prompt(prompt_id)
 
     # ── Security Scan operations ─────────────────────────────────────
 
@@ -466,65 +488,38 @@ class DatabaseManager:
 
     def insert_scan_summary(self, record: ScanSummaryRecord) -> int:
         """Insert a scan summary record and return its row ID."""
-        from database.scan_summary import ScanSummaryRepository
-
-        repo = ScanSummaryRepository(self._db_path)
-        return repo.insert(record)
+        return self._get_scan_summary_repo().insert(record)
 
     def get_all_scan_summaries(self) -> list[ScanSummaryRecord]:
         """Return all scan summary records ordered newest first."""
-        from database.scan_summary import ScanSummaryRepository
-
-        repo = ScanSummaryRepository(self._db_path)
-        return repo.get_all()
+        return self._get_scan_summary_repo().get_all()
 
     def get_scan_summaries_with_model_info(self) -> list[dict]:
         """Return scan summaries joined with model filename and architecture."""
-        from database.scan_summary import ScanSummaryRepository
-
-        repo = ScanSummaryRepository(self._db_path)
-        return repo.get_summaries_with_model_info()
+        return self._get_scan_summary_repo().get_summaries_with_model_info()
 
     def get_scan_summary_by_id(self, scan_id: int) -> ScanSummaryRecord | None:
         """Return a scan summary record by primary key."""
-        from database.scan_summary import ScanSummaryRepository
-
-        repo = ScanSummaryRepository(self._db_path)
-        return repo.get_by_id(scan_id)
+        return self._get_scan_summary_repo().get_by_id(scan_id)
 
     def delete_scan_summary(self, scan_id: int) -> bool:
         """Delete a scan summary record by primary key."""
-        from database.scan_summary import ScanSummaryRepository
-
-        repo = ScanSummaryRepository(self._db_path)
-        return repo.delete(scan_id)
+        return self._get_scan_summary_repo().delete(scan_id)
 
     # ── Generated Report operations ──────────────────────────────────
 
     def insert_generated_report(self, record: GeneratedReportRecord) -> int:
         """Insert a generated report record and return its row ID."""
-        from database.generated_reports import GeneratedReportsRepository
-
-        repo = GeneratedReportsRepository(self._db_path)
-        return repo.insert(record)
+        return self._get_reports_repo().insert(record)
 
     def get_all_generated_reports(self) -> list[GeneratedReportRecord]:
         """Return all generated report records ordered newest first."""
-        from database.generated_reports import GeneratedReportsRepository
-
-        repo = GeneratedReportsRepository(self._db_path)
-        return repo.get_all()
+        return self._get_reports_repo().get_all()
 
     def get_generated_reports_with_info(self) -> list[dict]:
         """Return generated reports joined with scan and model metadata."""
-        from database.generated_reports import GeneratedReportsRepository
-
-        repo = GeneratedReportsRepository(self._db_path)
-        return repo.get_with_scan_info()
+        return self._get_reports_repo().get_with_scan_info()
 
     def delete_generated_report(self, report_id: int) -> bool:
         """Delete a generated report record by primary key."""
-        from database.generated_reports import GeneratedReportsRepository
-
-        repo = GeneratedReportsRepository(self._db_path)
-        return repo.delete(report_id)
+        return self._get_reports_repo().delete(report_id)

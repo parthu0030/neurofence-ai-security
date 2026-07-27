@@ -9,6 +9,7 @@ Priority order: **CUDA → MPS (Apple Silicon) → CPU**
 
 from __future__ import annotations
 
+import functools
 import logging
 from dataclasses import dataclass
 
@@ -32,11 +33,13 @@ class DeviceInfo:
     is_gpu: bool
 
 
+@functools.lru_cache(maxsize=1)
 def detect_device() -> DeviceInfo:
     """Return a :class:`DeviceInfo` for the best available device.
 
     The function checks CUDA first, then Apple Silicon MPS, and
-    falls back to CPU.
+    falls back to CPU.  The result is cached so subsequent calls
+    are free.
     """
     if torch.cuda.is_available():
         info = DeviceInfo(device_name="cuda", device_type="CUDA", is_gpu=True)
@@ -50,3 +53,4 @@ def detect_device() -> DeviceInfo:
 
     log.info("Device detected: CPU (no GPU accelerator found)")
     return DeviceInfo(device_name="cpu", device_type="CPU", is_gpu=False)
+

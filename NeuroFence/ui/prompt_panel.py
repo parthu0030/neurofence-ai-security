@@ -130,6 +130,10 @@ class PromptPanel(QWidget):
         self._model_id: int = 0
         self._worker: _InferenceWorker | None = None
 
+        # Shared database manager — avoid re-instantiation per call
+        from database.database import DatabaseManager
+        self._db = DatabaseManager()
+
         self._build_ui()
         self._connect_signals()
 
@@ -561,6 +565,14 @@ class PromptPanel(QWidget):
         self._response_display.setPlainText("")
         self._clear_stats()
 
+        # Clean up any previous worker before launching a new one
+        if self._worker is not None:
+            if self._worker.isRunning():
+                log.warning("Previous inference worker still running — waiting.")
+                self._worker.wait(5_000)
+            self._worker.deleteLater()
+            self._worker = None
+
         # Launch worker
         self._worker = _InferenceWorker(
             prompt=prompt,
@@ -655,7 +667,6 @@ class PromptPanel(QWidget):
     def _save_to_history(self, result) -> None:
         """Persist a successful execution to the prompt_history table."""
         try:
-            from database.database import DatabaseManager
             from database.models import PromptHistoryRecord
 
             record = PromptHistoryRecord(
@@ -668,8 +679,7 @@ class PromptPanel(QWidget):
                 inference_time=result.inference_time,
                 created_at=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             )
-            db = DatabaseManager()
-            db.insert_prompt_history(record)
+            self._db.insert_prompt_history(record)
             log.info("Prompt execution saved to database.")
         except Exception as exc:
             log.error("Failed to save prompt history: %s", exc)
@@ -677,10 +687,7 @@ class PromptPanel(QWidget):
     def _refresh_history(self) -> None:
         """Reload the history table from the database."""
         try:
-            from database.database import DatabaseManager
-
-            db = DatabaseManager()
-            records = db.get_prompt_history(limit=50)
+            records = self._db.get_prompt_history(limit=50)
         except Exception:
             records = []
 

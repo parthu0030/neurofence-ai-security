@@ -273,6 +273,13 @@ class LoadingDialog(QDialog):
 
     def closeEvent(self, event) -> None:
         if self._worker is not None and self._worker.isRunning():
-            self._worker.quit()
-            self._worker.wait(3_000)
+            # Disconnect signals to prevent callbacks after dialog is gone
+            try:
+                self._worker.finished.disconnect()
+                self._worker.error.disconnect()
+                self._worker.progress.disconnect()
+            except (TypeError, RuntimeError):
+                pass  # Signals may already be disconnected
+            # quit() is a no-op for run()-override workers; just wait
+            self._worker.wait(5_000)
         super().closeEvent(event)

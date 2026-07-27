@@ -68,6 +68,10 @@ class DashboardWindow(QWidget):
         # Activation tracker — initialised when a model is loaded
         self._activation_tracker = None
 
+        # Shared database manager — avoid re-instantiation per call
+        from database.database import DatabaseManager
+        self._db = DatabaseManager()
+
         self._build_ui()
         self._connect_signals()
 
@@ -269,8 +273,7 @@ class DashboardWindow(QWidget):
         # Try the stashed record first, then fall back to the DB
         record = getattr(self, "_latest_record", None)
         if record is None:
-            db = DatabaseManager()
-            record = db.get_latest_model()
+            record = self._db.get_latest_model()
 
         if record is None:
             QMessageBox.warning(
@@ -396,11 +399,9 @@ class DashboardWindow(QWidget):
     def _save_activation_history(self, summary) -> None:
         """Persist activation summaries to the database."""
         try:
-            from database.database import DatabaseManager
             from database.models import ActivationHistoryRecord
 
-            db = DatabaseManager()
-            prompt_id = db.get_latest_prompt_id()
+            prompt_id = self._db.get_latest_prompt_id()
 
             if prompt_id is None:
                 log.warning("No prompt_history record found — skipping activation save.")
@@ -422,7 +423,7 @@ class DashboardWindow(QWidget):
                 for la in summary.layers
             ]
 
-            db.insert_activation_batch(records)
+            self._db.insert_activation_batch(records)
             log.info(
                 "Saved %d activation records for prompt_id=%d.",
                 len(records),
@@ -431,6 +432,7 @@ class DashboardWindow(QWidget):
 
         except Exception as exc:
             log.exception("Failed to save activation history: %s", exc)
+            self.status_bar.set_message("⚠ Failed to save activation data.")
 
     # ── Stat cards builder ─────────────────────────────────────────
 
