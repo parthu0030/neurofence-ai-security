@@ -87,12 +87,25 @@ class ModelInspectionService:
                 self._device_info.device_type,
                 model_dir,
             )
-            model = AutoModelForCausalLM.from_pretrained(
-                model_dir_str,
-                torch_dtype=torch.float16 if self._device_info.is_gpu else torch.float32,
-                device_map=self._device_info.device_name,
-                low_cpu_mem_usage=True,
-            )
+
+            # HuggingFace's device_map only supports "auto", "cpu", and
+            # specific CUDA devices.  MPS is not a valid device_map
+            # target, so we load on CPU first and move to MPS manually.
+            if self._device_info.device_name == "mps":
+                model = AutoModelForCausalLM.from_pretrained(
+                    model_dir_str,
+                    torch_dtype=torch.float32,  # MPS works best with fp32
+                    device_map=None,
+                    low_cpu_mem_usage=True,
+                )
+                model = model.to("mps")
+            else:
+                model = AutoModelForCausalLM.from_pretrained(
+                    model_dir_str,
+                    torch_dtype=torch.float16 if self._device_info.is_gpu else torch.float32,
+                    device_map=self._device_info.device_name,
+                    low_cpu_mem_usage=True,
+                )
 
             # ── Step 4: Extract information (100 %) ───────────────────
             self._emit(progress_callback, 100)
@@ -138,26 +151,79 @@ class ModelInspectionService:
     def _resolve_model_directory(model_path: Path) -> Path:
         """Locate the directory containing ``config.json``.
 
-        If *model_path* is a file, check its parent directory.
-        If *model_path* is already a directory, use it directly.
+        Search order:
+        1. If *model_path* is a file, check its parent directory.
+        2. If *model_path* is a directory, use it directly.
+        3. Check one level up.
+        4. Check sibling directories of the candidate.
+        5. Check the project-level ``model json/`` and ``models/`` dirs.
+
+        If config files are found in a *different* directory than the
+        weight file, copy them alongside the weights so that
+        ``from_pretrained()`` can find everything in one place.
         """
         model_path = Path(model_path).resolve()
 
         if model_path.is_file():
-            candidate = model_path.parent
+            weight_dir = model_path.parent
         else:
-            candidate = model_path
+            weight_dir = model_path
 
-        if (candidate / "config.json").exists():
-            return candidate
+        # ── Direct check: config.json already co-located ──────────────
+        if (weight_dir / "config.json").exists():
+            return weight_dir
 
-        # Check one level up (in case uploads/ structure nests files)
-        parent = candidate.parent
+        # Check one level up
+        parent = weight_dir.parent
         if (parent / "config.json").exists():
             return parent
 
+        # ── Search sibling directories ────────────────────────────────
+        project_root = weight_dir.parent  # e.g. NeuroFence/
+        config_source = None
+
+        # Check well-known config directories
+        for dirname in ("model json", "models", "model_json", "config_model"):
+            candidate = project_root / dirname
+            if candidate.is_dir() and (candidate / "config.json").exists():
+                config_source = candidate
+                break
+
+        # Fallback: check all sibling directories
+        if config_source is None and project_root.is_dir():
+            for sibling in project_root.iterdir():
+                if (
+                    sibling.is_dir()
+                    and sibling != weight_dir
+                    and (sibling / "config.json").exists()
+                ):
+                    config_source = sibling
+                    break
+
+        if config_source is not None:
+            # Auto-copy config/tokenizer files alongside the weights
+            import shutil
+
+            _CONFIG_FILES = (
+                "config.json",
+                "tokenizer.json",
+                "tokenizer_config.json",
+                "generation_config.json",
+                "special_tokens_map.json",
+                "tokenizer.model",
+            )
+            for fname in _CONFIG_FILES:
+                src = config_source / fname
+                dst = weight_dir / fname
+                if src.exists() and not dst.exists():
+                    shutil.copy2(str(src), str(dst))
+                    log.info("Auto-copied %s → %s", src, dst)
+
+            if (weight_dir / "config.json").exists():
+                return weight_dir
+
         raise ModelLoadError(
-            f"Cannot find 'config.json' in '{candidate}' or its parent. "
+            f"Cannot find 'config.json' in '{weight_dir}' or any sibling directory. "
             f"Please upload a complete Hugging Face model directory."
         )
 

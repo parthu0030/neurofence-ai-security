@@ -181,10 +181,14 @@ class ScanHistoryService:
 
         attr = key_map.get(sort_by, "scan_date")
 
+        # Columns whose sort keys should default to empty-string for
+        # None values (i.e. textual columns).  Everything else uses 0.
+        _TEXT_COLUMNS = {"scan_date", "filename", "overall_status"}
+
         def sort_key(s: dict[str, Any]):
             val = s.get(attr)
             if val is None:
-                return "" if isinstance(val, str) else 0
+                return "" if attr in _TEXT_COLUMNS else 0
             return val
 
         return sorted(scans, key=sort_key, reverse=descending)

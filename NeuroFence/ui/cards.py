@@ -76,14 +76,18 @@ class StatCard(QFrame):
         layout.addSpacing(4)
 
         # Value
-        val = QLabel(value)
-        val.setObjectName("StatCardValue")
-        layout.addWidget(val)
+        self._val_label = QLabel(value)
+        self._val_label.setObjectName("StatCardValue")
+        layout.addWidget(self._val_label)
 
         # Label
         lbl = QLabel(label)
         lbl.setObjectName("StatCardLabel")
         layout.addWidget(lbl)
+
+    def set_value(self, value: str) -> None:
+        """Dynamically update the value displayed on the card."""
+        self._val_label.setText(str(value))
 
 
 # ═══════════════════════════════════════════════════════════════════════════

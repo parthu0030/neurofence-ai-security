@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QLabel,
     QMessageBox,
     QScrollArea,
     QSizePolicy,
@@ -30,9 +31,15 @@ from ui.cards import InfoPanelCard, QuickScanCard, RecentActivityCard, ScanHighl
 from ui.header import HeaderWidget
 from ui.prompt_panel import PromptPanel
 from ui.activation_panel import ActivationPanel
-from ui.history_page import ScanHistoryPage
+from ui.analytics_page import AnalyticsPage
+from ui.cards import InfoPanelCard, QuickScanCard, RecentActivityCard, ScanHighlightsCard, StatCard
 from ui.comparison_page import ComparisonPage
+from ui.header import HeaderWidget
+from ui.history_page import ScanHistoryPage
+from ui.prompt_panel import PromptPanel
 from ui.reports_page import ReportsPage
+from ui.scanner_page import ModelScannerPage
+from ui.settings_page import SettingsPage
 from ui.sidebar import SidebarWidget
 from ui.statusbar import StatusBarWidget
 
@@ -49,7 +56,7 @@ class DashboardWindow(QWidget):
 
     A ``QStackedWidget`` is used so the sidebar can swap between the
     main dashboard overview, Prompt Engine, Activation Tracking, Scan History,
-    and Multi-Scan Comparison pages.
+    Multi-Scan Comparison, Model Scanner, Analytics, Reports, and Settings pages.
     """
 
     # Map sidebar page_key → QStackedWidget index
@@ -60,6 +67,9 @@ class DashboardWindow(QWidget):
         "history": 3,
         "comparison": 4,
         "reports": 5,
+        "scanner": 6,
+        "analytics": 7,
+        "settings": 8,
     }
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -74,6 +84,7 @@ class DashboardWindow(QWidget):
 
         self._build_ui()
         self._connect_signals()
+        self._update_stat_cards()
 
     # ── Layout construction ────────────────────────────────────────
 
@@ -129,6 +140,18 @@ class DashboardWindow(QWidget):
         self.reports_page = ReportsPage()
         self._stack.addWidget(self.reports_page)  # index 5
 
+        # Page 6 — Model Scanner
+        self.scanner_page = ModelScannerPage()
+        self._stack.addWidget(self.scanner_page)  # index 6
+
+        # Page 7 — Analytics
+        self.analytics_page = AnalyticsPage()
+        self._stack.addWidget(self.analytics_page)  # index 7
+
+        # Page 8 — Settings
+        self.settings_page = SettingsPage()
+        self._stack.addWidget(self.settings_page)  # index 8
+
         right_col.addWidget(self._stack, stretch=1)
 
         # Status bar
@@ -136,6 +159,34 @@ class DashboardWindow(QWidget):
         right_col.addWidget(self.status_bar)
 
         root.addLayout(right_col, stretch=1)
+
+    # ── Placeholder page builder ───────────────────────────────────
+
+    def _build_placeholder_page(self, title: str) -> QWidget:
+        """Build a 'Coming Soon' placeholder page for unmapped sidebar items."""
+        page = QWidget()
+        page.setStyleSheet(f"background-color: {_T.bg_dark};")
+        layout = QVBoxLayout(page)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        icon = QLabel("🚧")
+        icon.setStyleSheet("font-size: 48px;")
+        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(icon)
+
+        lbl = QLabel(f"{title} — Coming Soon")
+        lbl.setStyleSheet(
+            f"color: {_T.text_primary}; font-size: 22px; font-weight: 700;"
+        )
+        lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(lbl)
+
+        sub = QLabel("This feature is under development.")
+        sub.setStyleSheet(f"color: {_T.text_muted}; font-size: 14px;")
+        sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(sub)
+
+        return page
 
     # ── Content area (dashboard overview) ──────────────────────────
 
@@ -201,6 +252,9 @@ class DashboardWindow(QWidget):
         # Prompt execution → activation tracking pipeline
         self.prompt_panel.prompt_executed.connect(self._on_prompt_executed)
 
+        # Scanner pipeline → Dashboard synchronization
+        self.scanner_page.scan_completed.connect(self._on_scan_completed)
+
         # Scan History → Multi-Scan Comparison pipeline
         self.history_page.compare_requested.connect(self._on_compare_scans_requested)
 
@@ -222,9 +276,20 @@ class DashboardWindow(QWidget):
                 self.comparison_page.refresh_scans_list()
             elif page_key == "reports":
                 self.reports_page.refresh_data()
+            elif page_key == "analytics":
+                self.analytics_page.refresh_data()
+            elif page_key == "scanner":
+                if hasattr(self, "_loaded_model") and self._loaded_model is not None:
+                    self.scanner_page.set_model(
+                        self._loaded_model,
+                        self._loaded_tokenizer,
+                        getattr(self, "_latest_record", None),
+                        getattr(self, "_latest_inspection_result", None),
+                    )
             elif page_key == "dashboard":
                 self.activity.refresh_scans()
                 self.highlights_card.refresh_highlights()
+                self._update_stat_cards()
 
     def _on_compare_scans_requested(self, scan_id_a: int, scan_id_b: int) -> None:
         """Switch to Comparison page and load specified scan comparison."""
@@ -237,6 +302,25 @@ class DashboardWindow(QWidget):
         self._stack.setCurrentIndex(self._PAGE_INDEX["comparison"])
         self.sidebar._on_nav_click("comparison")
         self.comparison_page.refresh_scans_list()
+
+    # ── Scan Synchronization ───────────────────────────────────────
+
+    def _on_scan_completed(self, scan_result) -> None:
+        """Automatically synchronize status across all UI components after a scan."""
+        # 1. Update status bar
+        self.status_bar.set_message(
+            f"✔ Security scan complete — Risk: {scan_result.risk_level} ({scan_result.overall_risk_score:.1f}%)"
+        )
+
+        # 2. Update dashboard stat cards
+        self._update_stat_cards()
+
+        # 3. Refresh dynamic pages
+        self.activity.refresh_scans()
+        self.highlights_card.refresh_highlights()
+        self.history_page.refresh_data()
+        self.analytics_page.refresh_data()
+        self.reports_page.refresh_data()
 
     # ── Upload handler ─────────────────────────────────────────────
 
@@ -291,6 +375,10 @@ class DashboardWindow(QWidget):
 
     def _on_model_loaded(self, result) -> None:
         """Handle a successful model load — update all UI panels."""
+        self._loaded_model = result.model_ref
+        self._loaded_tokenizer = result.tokenizer_ref
+        self._latest_inspection_result = result
+
         # Update the inspection section in the info panel
         self.info_panel.update_inspection_info(result)
 
@@ -308,7 +396,16 @@ class DashboardWindow(QWidget):
             model_id=model_id,
         )
 
+        # Provide model to Model Scanner page
+        self.scanner_page.set_model(
+            model=result.model_ref,
+            tokenizer=result.tokenizer_ref,
+            model_record=getattr(self, "_latest_record", None),
+            inspection_result=result,
+        )
+
         # ── Register activation hooks ────────────────────────────────
+        self._setup_activation_tracker(result.model_ref)
         self._setup_activation_tracker(result.model_ref)
 
     # ── Activation tracking ────────────────────────────────────────
@@ -436,26 +533,51 @@ class DashboardWindow(QWidget):
 
     # ── Stat cards builder ─────────────────────────────────────────
 
-    @staticmethod
-    def _build_stat_cards() -> QHBoxLayout:
+    def _build_stat_cards(self) -> QHBoxLayout:
         row = QHBoxLayout()
         row.setSpacing(16)
 
-        cards_data = [
-            ("🔬", "0", "Models Scanned", _T.accent),
-            ("🛡️", "0", "Threats Detected", _T.danger),
-            ("📊", "0%", "Risk Score", _T.warning),
-            ("📄", "0", "Reports Generated", _T.info),
-        ]
+        self._stat_scanned = StatCard("🔬", "0", "Models Scanned", accent_color=_T.accent)
+        self._stat_threats = StatCard("🛡️", "0", "Threats Detected", accent_color=_T.danger)
+        self._stat_risk = StatCard("📊", "0%", "Avg Risk Score", accent_color=_T.warning)
+        self._stat_reports = StatCard("📄", "0", "Reports Generated", accent_color=_T.info)
 
-        for icon, value, label, color in cards_data:
-            card = StatCard(icon, value, label, accent_color=color)
+        for card in (self._stat_scanned, self._stat_threats, self._stat_risk, self._stat_reports):
             card.setSizePolicy(
                 QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
             )
             row.addWidget(card)
 
         return row
+
+    def _update_stat_cards(self) -> None:
+        """Update top-level dashboard stat cards from database aggregates."""
+        try:
+            from services.scan_history_service import ScanHistoryService
+
+            service = ScanHistoryService(self._db)
+            scans = service.get_all_scans()
+            metrics = service.get_scan_metrics(scans)
+
+            # Count total findings as threats
+            total_threats = sum(
+                int(s.get("critical_count", 0))
+                + int(s.get("high_count", 0))
+                + int(s.get("medium_count", 0))
+                for s in scans
+            )
+
+            reports_count = len(self._db.get_all_generated_reports())
+
+            self._stat_scanned.set_value(str(metrics.total_scans))
+            self._stat_threats.set_value(str(total_threats))
+            # Calculate risk score as 100 - avg_security_score
+            avg_risk = max(0.0, 100.0 - metrics.average_security_score) if metrics.total_scans > 0 else 0.0
+            self._stat_risk.set_value(f"{avg_risk:.1f}%")
+            self._stat_reports.set_value(str(reports_count))
+
+        except Exception as exc:
+            log.exception("Failed to update dashboard stat cards: %s", exc)
 
     # ── Cleanup ────────────────────────────────────────────────────
 
@@ -465,3 +587,4 @@ class DashboardWindow(QWidget):
             self._activation_tracker.remove_hooks()
             log.info("Activation hooks removed on window close.")
         super().closeEvent(event)
+

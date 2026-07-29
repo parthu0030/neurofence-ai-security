@@ -190,18 +190,28 @@ class DatabaseManager:
     # ── Write operations ─────────────────────────────────────────────
 
     def insert_model(self, record: ModelRecord) -> None:
-        """Insert or replace a model record keyed on *filename*.
+        """Insert or update a model record keyed on *filename*.
 
-        If a row with the same ``filename`` already exists it is replaced
-        so that re-uploads overwrite stale metadata.
+        If a row with the same ``filename`` already exists it is updated
+        in-place so that re-uploads overwrite stale metadata without
+        deleting the row (which would violate foreign key constraints
+        from child tables like ``model_inspection`` and ``prompt_history``).
         """
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT OR REPLACE INTO uploaded_models
+                INSERT INTO uploaded_models
                     (filename, filepath, extension, size, sha256,
                      created_at, modified_at, uploaded_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(filename) DO UPDATE SET
+                    filepath    = excluded.filepath,
+                    extension   = excluded.extension,
+                    size        = excluded.size,
+                    sha256      = excluded.sha256,
+                    created_at  = excluded.created_at,
+                    modified_at = excluded.modified_at,
+                    uploaded_at = excluded.uploaded_at;
                 """,
                 (
                     record.filename,

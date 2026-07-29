@@ -964,3 +964,203 @@ QTableWidget#ReportsHistoryTable QHeaderView::section {{
     font-size: 11px;
 }}
 """
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  Model Scanner page stylesheet
+# ═══════════════════════════════════════════════════════════════════════════
+
+SCANNER_PAGE_STYLESHEET: str = f"""
+QFrame#ScannerInputCard, QFrame#ScannerProgressCard, QFrame#ScannerResultsCard, QFrame#ScannerLogsCard {{
+    background-color: {_T.bg_panel};
+    border: 1px solid {_T.border};
+    border-radius: 12px;
+}}
+#ScannerSectionTitle {{
+    color: {_T.text_primary};
+    font-size: 15px;
+    font-weight: 700;
+}}
+QPushButton#StartScanBtn {{
+    background: qlineargradient(
+        x1:0, y1:0, x2:1, y2:0,
+        stop:0 {_T.accent}, stop:1 {_T.accent_hover}
+    );
+    color: #ffffff;
+    border: none;
+    border-radius: 10px;
+    padding: 12px 28px;
+    font-size: 14px;
+    font-weight: 700;
+}}
+QPushButton#StartScanBtn:hover {{
+    background: qlineargradient(
+        x1:0, y1:0, x2:1, y2:0,
+        stop:0 {_T.accent_light}, stop:1 {_T.accent}
+    );
+}}
+QPushButton#StartScanBtn:disabled {{
+    background-color: {_T.bg_input};
+    color: {_T.text_muted};
+    border: 1px solid {_T.border};
+}}
+QProgressBar#ScanProgressBar {{
+    background-color: {_T.bg_input};
+    border: 1px solid {_T.border};
+    border-radius: 6px;
+    text-align: center;
+    color: {_T.text_primary};
+    font-weight: 600;
+    font-size: 11px;
+}}
+QProgressBar#ScanProgressBar::chunk {{
+    background: qlineargradient(
+        x1:0, y1:0, x2:1, y2:0,
+        stop:0 {_T.accent}, stop:1 {_T.info}
+    );
+    border-radius: 5px;
+}}
+QPlainTextEdit#ScanLogViewer {{
+    background-color: {_T.bg_darkest};
+    color: #38bdf8;
+    border: 1px solid {_T.border};
+    border-radius: 8px;
+    font-family: "Menlo", "Monaco", "Courier New", monospace;
+    font-size: 11px;
+}}
+#ScoreCardValue {{
+    font-size: 36px;
+    font-weight: 800;
+}}
+#RiskLevelBadge {{
+    font-size: 16px;
+    font-weight: 700;
+    padding: 4px 12px;
+    border-radius: 6px;
+}}
+QTableWidget#FindingsTable {{
+    background-color: transparent;
+    border: none;
+    gridline-color: {_T.border};
+    font-size: 12px;
+}}
+QTableWidget#FindingsTable::item {{
+    padding: 8px 10px;
+    border-bottom: 1px solid {_T.border};
+}}
+QTableWidget#FindingsTable QHeaderView::section {{
+    background-color: {_T.bg_panel_alt};
+    color: {_T.text_secondary};
+    border: none;
+    border-bottom: 1px solid {_T.border};
+    padding: 8px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+}}
+"""
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  Analytics page stylesheet
+# ═══════════════════════════════════════════════════════════════════════════
+
+ANALYTICS_STYLESHEET: str = f"""
+QFrame#AnalyticsStatCard, QFrame#AnalyticsChartCard, QFrame#AnalyticsTableCard {{
+    background-color: {_T.bg_panel};
+    border: 1px solid {_T.border};
+    border-radius: 12px;
+}}
+#AnalyticsSectionTitle {{
+    color: {_T.text_primary};
+    font-size: 15px;
+    font-weight: 700;
+}}
+QTableWidget#AnalyticsMetricsTable {{
+    background-color: transparent;
+    border: none;
+    gridline-color: {_T.border};
+    font-size: 12px;
+}}
+QTableWidget#AnalyticsMetricsTable::item {{
+    padding: 8px 10px;
+    border-bottom: 1px solid {_T.border};
+}}
+QTableWidget#AnalyticsMetricsTable QHeaderView::section {{
+    background-color: {_T.bg_panel_alt};
+    color: {_T.text_secondary};
+    border: none;
+    border-bottom: 1px solid {_T.border};
+    padding: 8px 10px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+}}
+"""
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  Settings page stylesheet
+# ═══════════════════════════════════════════════════════════════════════════
+
+SETTINGS_STYLESHEET: str = f"""
+QFrame#SettingsSectionCard {{
+    background-color: {_T.bg_panel};
+    border: 1px solid {_T.border};
+    border-radius: 12px;
+}}
+#SettingsSectionTitle {{
+    color: {_T.text_primary};
+    font-size: 15px;
+    font-weight: 700;
+}}
+#SettingsLabel {{
+    color: {_T.text_secondary};
+    font-size: 12px;
+    font-weight: 600;
+}}
+#SettingsValue {{
+    color: {_T.text_primary};
+    font-size: 12px;
+    font-weight: 500;
+}}
+QLineEdit#SettingsInput {{
+    background-color: {_T.bg_input};
+    color: {_T.text_primary};
+    border: 1px solid {_T.border};
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+}}
+QComboBox#SettingsCombo {{
+    background-color: {_T.bg_input};
+    color: {_T.text_primary};
+    border: 1px solid {_T.border};
+    border-radius: 6px;
+    padding: 6px 10px;
+    font-size: 12px;
+}}
+QPushButton#SettingsActionBtn {{
+    background-color: {_T.bg_input};
+    color: {_T.text_primary};
+    border: 1px solid {_T.border};
+    border-radius: 6px;
+    padding: 6px 14px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QPushButton#SettingsActionBtn:hover {{
+    background-color: {_T.bg_hover};
+    border-color: {_T.accent};
+}}
+#AboutTitle {{
+    color: {_T.text_primary};
+    font-size: 18px;
+    font-weight: 700;
+}}
+#AboutSub {{
+    color: {_T.text_secondary};
+    font-size: 13px;
+}}
+"""
+

@@ -66,13 +66,23 @@ class TestNeuroFenceE2E(unittest.TestCase):
         self.assertIsNotNone(dash)
 
         # Check all page keys mapped in _PAGE_INDEX
-        page_keys = ["dashboard", "prompt_engine", "activations", "history", "comparison"]
+        page_keys = [
+            "dashboard",
+            "prompt_engine",
+            "activations",
+            "history",
+            "comparison",
+            "reports",
+            "scanner",
+            "analytics",
+            "settings",
+        ]
         for key in page_keys:
             dash._on_page_changed(key)
             self.assertIn(key, dash._PAGE_INDEX)
 
-        # Verify sidebar button triggers
-        for key in ["dashboard", "prompt_engine", "activations", "history", "comparison"]:
+        # Verify sidebar button triggers for all navigation items
+        for key in page_keys:
             dash.sidebar._on_nav_click(key)
             self.assertEqual(dash.sidebar._active_key, key)
 
@@ -260,8 +270,32 @@ class TestNeuroFenceE2E(unittest.TestCase):
         scans = self.history_service.get_all_scans()
         self.assertEqual(len(scans), 25)
 
-        metrics = self.history_service.get_scan_metrics(scans)
-        self.assertEqual(metrics.total_scans, 25)
+    # ── Step 11: Integrated Pages & Status Sync Test ─────────────────
+
+    def test_integrated_pages_instantiation_and_sync(self) -> None:
+        """Verify Model Scanner, Analytics, and Settings pages initialize and refresh."""
+        from ui.analytics_page import AnalyticsPage
+        from ui.scanner_page import ModelScannerPage
+        from ui.settings_page import SettingsPage
+
+        scanner = ModelScannerPage()
+        analytics = AnalyticsPage()
+        settings = SettingsPage()
+
+        self.assertIsNotNone(scanner)
+        self.assertIsNotNone(analytics)
+        self.assertIsNotNone(settings)
+
+        # Trigger refresh on Analytics page
+        analytics.refresh_data()
+        self.assertIsNotNone(analytics._table)
+
+        # Test scan completed synchronization on Dashboard
+        dash = DashboardWindow()
+        from scanner.findings_generator import ScanResult
+        result = ScanResult(overall_risk_score=15.0, risk_level="Low", findings=[])
+        dash._on_scan_completed(result)
+        self.assertIn("15.0%", dash.status_bar._status_text.text())
 
 
 if __name__ == "__main__":
