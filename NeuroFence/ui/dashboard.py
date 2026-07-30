@@ -254,12 +254,19 @@ class DashboardWindow(QWidget):
 
         # Scanner pipeline → Dashboard synchronization
         self.scanner_page.scan_completed.connect(self._on_scan_completed)
+        self.scanner_page.open_history_requested.connect(self._on_open_history_nav_requested)
 
         # Scan History → Multi-Scan Comparison pipeline
         self.history_page.compare_requested.connect(self._on_compare_scans_requested)
 
         # Dashboard Highlights Quick Compare trigger
         self.highlights_card.quick_compare_requested.connect(self._on_quick_compare_clicked)
+
+    def _on_open_history_nav_requested(self) -> None:
+        """Switch navigation stack to history page."""
+        self._stack.setCurrentIndex(self._PAGE_INDEX["history"])
+        self.sidebar._on_nav_click("history")
+        self.history_page.refresh_data()
 
     # ── Navigation handlers ────────────────────────────────────────
 

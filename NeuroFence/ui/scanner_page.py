@@ -1,24 +1,19 @@
 """Model Scanner page for NeuroFence AI Security.
 
-Full-page widget providing end-to-end security scanning orchestration:
-- Selected model metadata display
-- Scan configuration & prompt selection
-- Start Scan button with background QThread worker
-- Live progress & current stage indicator
-- Real-time scan log output
-- Scan result summary: Security Score, Risk Level badge, execution metrics
-- Findings summary table with severity color coding
-
-Reuses existing backend services (SecurityScannerService).
+Full-page widget providing end-to-end real-time security scanning orchestration:
+- Selected model metadata display & hyper-parameter configuration
+- Start Scan / Cancel Scan / Retry Scan actions with background QThread worker
+- Real-time progress bar (0%–100%) with stage percentage & elapsed/remaining timers
+- Live timestamped event log console widget
+- Comprehensive scan findings summary, risk badges, and completion dialog
 """
 
 from __future__ import annotations
 
 import logging
-import time
 from datetime import datetime
 
-from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtCore import Qt, QThread, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QComboBox,
@@ -29,7 +24,6 @@ from PyQt6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPlainTextEdit,
-    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -45,7 +39,12 @@ from config.prompt_categories import CATEGORY_NAMES, PROMPT_CATEGORIES
 from config.settings import ThemeColors
 from database.models import ModelInspectionResult, ModelRecord
 from scanner.findings_generator import ScanResult
+from services.progress_tracker import ProgressState
 from services.prompt_execution_service import GenerationParams
+from services.scan_engine_service import ScanEngineResult, ScanEngineService
+from ui.completion_dialog import ScanCompletionDialog
+from ui.log_console import LogConsoleWidget
+from ui.scan_progress_widget import ScanProgressWidget
 from ui.styles import SCANNER_PAGE_STYLESHEET
 
 log = logging.getLogger(__name__)
@@ -53,35 +52,16 @@ _T = ThemeColors()
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-#  Logging Handler to redirect scan logs to UI
-# ═══════════════════════════════════════════════════════════════════════════
-
-
-class _UILogHandler(logging.Handler):
-    """Custom logging handler that emits formatted log strings to a Qt signal."""
-
-    def __init__(self, signal: pyqtSignal) -> None:
-        super().__init__()
-        self._signal = signal
-        self.setFormatter(logging.Formatter("[%(asctime)s] [%(levelname)s] %(message)s", "%H:%M:%S"))
-
-    def emit(self, record: logging.LogRecord) -> None:
-        msg = self.format(record)
-        self._signal.emit(msg)
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-#  Background Scan Worker
+#  Background Orchestration Worker Thread
 # ═══════════════════════════════════════════════════════════════════════════
 
 
 class _ScanWorker(QThread):
-    """Runs SecurityScannerService.run_security_scan in a background thread."""
+    """Executes ScanEngineService.run_orchestrated_scan in a background thread."""
 
-    stage_changed = pyqtSignal(str, int)  # (stage_name, progress_pct)
-    log_emitted = pyqtSignal(str)
-    finished = pyqtSignal(object)  # ScanResult
-    error = pyqtSignal(str)
+    progress_updated = pyqtSignal(object)  # ProgressState
+    log_emitted = pyqtSignal(str, str)     # (timestamp, message)
+    finished = pyqtSignal(object)          # ScanEngineResult
 
     def __init__(
         self,
@@ -100,47 +80,35 @@ class _ScanWorker(QThread):
         self._prompt = prompt
         self._category = category
         self._params = params
+        self._cancel_flag = False
+
+    def request_cancel(self) -> None:
+        """Set cancellation flag."""
+        self._cancel_flag = True
 
     def run(self) -> None:
-        handler = _UILogHandler(self.log_emitted)
-        scanner_log = logging.getLogger("scanner")
-        services_log = logging.getLogger("services")
-        scanner_log.addHandler(handler)
-        services_log.addHandler(handler)
-
         try:
-            from scanner.security_scanner_service import SecurityScannerService
-
-            self.stage_changed.emit("Initializing Scan Pipeline...", 10)
-            scanner_service = SecurityScannerService()
-
-            self.stage_changed.emit("Hooking Transformer Layers & Executing Prompt...", 30)
-            time.sleep(0.2)
-
-            self.stage_changed.emit("Capturing Activations & Analyzing Behavior...", 60)
-            time.sleep(0.2)
-
-            self.stage_changed.emit("Detecting Anomalies & Generating Security Findings...", 80)
-            time.sleep(0.2)
-
-            scan_result = scanner_service.run_security_scan(
+            engine = ScanEngineService()
+            result = engine.run_orchestrated_scan(
                 model=self._model,
                 tokenizer=self._tokenizer,
                 model_record=self._model_record,
                 prompt=self._prompt,
                 category=self._category,
                 params=self._params,
+                progress_callback=self.progress_updated.emit,
+                log_callback=self.log_emitted.emit,
+                cancel_check=lambda: self._cancel_flag,
             )
-
-            self.stage_changed.emit("Scan Complete — Persisted to Database", 100)
-            self.finished.emit(scan_result)
-
+            self.finished.emit(result)
         except Exception as exc:
-            log.exception("Security scan worker failed.")
-            self.error.emit(str(exc))
-        finally:
-            scanner_log.removeHandler(handler)
-            services_log.removeHandler(handler)
+            log.exception("ScanWorker unhandled exception.")
+            err_res = ScanEngineResult(
+                is_failed=True,
+                failed_stage="Background Thread Execution",
+                error_message=str(exc),
+            )
+            self.finished.emit(err_res)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -149,13 +117,15 @@ class _ScanWorker(QThread):
 
 
 class ModelScannerPage(QWidget):
-    """Full-page Model Scanner UI allowing interactive security scans.
+    """Full-page Model Scanner UI allowing interactive real-time security scans.
 
     Signals:
-        scan_completed: Emitted when a scan finishes successfully with the ScanResult.
+        scan_completed: Emitted when a scan finishes successfully with ScanEngineResult.
+        open_history_requested: Emitted when completion dialog requests scan history.
     """
 
     scan_completed = pyqtSignal(object)
+    open_history_requested = pyqtSignal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -207,24 +177,24 @@ class ModelScannerPage(QWidget):
         layout.setContentsMargins(28, 24, 28, 24)
         layout.setSpacing(20)
 
-        # Page Title
-        page_title = QLabel("🧠  Model Security Scanner")
+        # Page Header Title
+        page_title = QLabel("🧠 Model Security Scanner")
         page_title.setStyleSheet(f"color: {_T.text_primary}; font-size: 20px; font-weight: 700;")
         layout.addWidget(page_title)
 
         page_sub = QLabel(
-            "Execute comprehensive vulnerability analysis, activation probing, and behavior inspection."
+            "Execute real-time vulnerability analysis, activation probing, and behavior inspection."
         )
         page_sub.setStyleSheet(f"color: {_T.text_secondary}; font-size: 13px;")
         layout.addWidget(page_sub)
 
-        # Card 1: Configuration & Model Info
+        # Section 1: Configuration & Target Model
         layout.addWidget(self._build_config_card())
 
-        # Card 2: Scan Progress & Logs
-        layout.addWidget(self._build_progress_card())
+        # Section 2: Real-time Progress & Log Console Card
+        layout.addWidget(self._build_progress_and_logs_card())
 
-        # Card 3: Results & Findings
+        # Section 3: Findings & Security Score Summary Card
         layout.addWidget(self._build_results_card())
 
         layout.addItem(QSpacerItem(0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding))
@@ -232,7 +202,7 @@ class ModelScannerPage(QWidget):
         scroll.setWidget(container)
         outer.addWidget(scroll)
 
-    # ── Card 1: Config & Model Info ──────────────────────────────────
+    # ── Section 1: Config & Model Info Card ──────────────────────────
 
     def _build_config_card(self) -> QFrame:
         card = QFrame()
@@ -242,15 +212,15 @@ class ModelScannerPage(QWidget):
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(14)
 
-        # Header row
+        # Section Header
         head_row = QHBoxLayout()
-        title = QLabel("⚙️  Scan Configuration & Target Model")
+        title = QLabel("⚙️ Scan Configuration & Target Model")
         title.setObjectName("ScannerSectionTitle")
         head_row.addWidget(title)
         head_row.addItem(QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum))
         layout.addLayout(head_row)
 
-        # Selected Model Banner
+        # Model Info Display Box
         self._model_info_box = QFrame()
         self._model_info_box.setStyleSheet(
             f"background-color: {_T.bg_panel_alt}; border: 1px solid {_T.border_light}; border-radius: 8px; padding: 10px;"
@@ -275,7 +245,7 @@ class ModelScannerPage(QWidget):
 
         layout.addWidget(self._model_info_box)
 
-        # Category & Prompt controls
+        # Prompt Category & Selection
         sel_row = QHBoxLayout()
         sel_row.setSpacing(12)
 
@@ -307,12 +277,12 @@ class ModelScannerPage(QWidget):
         # Custom Prompt Editor
         self._editor = QPlainTextEdit()
         self._editor.setObjectName("PromptEditor")
-        self._editor.setPlaceholderText("Enter test prompt for security scanning...")
+        self._editor.setPlaceholderText("Enter target prompt for model vulnerability analysis...")
         self._editor.setMinimumHeight(70)
         self._editor.setMaximumHeight(100)
         layout.addWidget(self._editor)
 
-        # Hyper-parameters
+        # Hyperparameters
         params_grid = QGridLayout()
         params_grid.setSpacing(12)
 
@@ -323,11 +293,23 @@ class ModelScannerPage(QWidget):
 
         layout.addLayout(params_grid)
 
-        # Start Scan Button Row
+        # Start Scan & Retry Button Row
         btn_row = QHBoxLayout()
+        btn_row.setSpacing(12)
         btn_row.addItem(QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum))
 
-        self._btn_start_scan = QPushButton("🚀  Start Security Scan")
+        self._btn_retry_scan = QPushButton("🔄 Retry Scan")
+        self._btn_retry_scan.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._btn_retry_scan.setFixedHeight(46)
+        self._btn_retry_scan.setMinimumWidth(140)
+        self._btn_retry_scan.setVisible(False)
+        self._btn_retry_scan.setStyleSheet(
+            f"QPushButton {{ background-color: {_T.warning}; color: #000000; font-weight: 700; border-radius: 8px; }}"
+            f"QPushButton:hover {{ background-color: #fbbf24; }}"
+        )
+        btn_row.addWidget(self._btn_retry_scan)
+
+        self._btn_start_scan = QPushButton("🚀 Start Security Scan")
         self._btn_start_scan.setObjectName("StartScanBtn")
         self._btn_start_scan.setCursor(Qt.CursorShape.PointingHandCursor)
         self._btn_start_scan.setFixedHeight(46)
@@ -339,46 +321,33 @@ class ModelScannerPage(QWidget):
         layout.addLayout(btn_row)
 
         self._populate_prompts()
-
         return card
 
-    # ── Card 2: Progress & Logs ──────────────────────────────────────
+    # ── Section 2: Progress & Log Console Card ───────────────────────
 
-    def _build_progress_card(self) -> QFrame:
+    def _build_progress_and_logs_card(self) -> QFrame:
         card = QFrame()
         card.setObjectName("ScannerProgressCard")
 
         layout = QVBoxLayout(card)
         layout.setContentsMargins(24, 20, 24, 20)
-        layout.setSpacing(12)
+        layout.setSpacing(16)
 
-        title = QLabel("📊  Scan Progress & Live Logs")
+        title = QLabel("📊 Real-Time Scan Telemetry & Logs")
         title.setObjectName("ScannerSectionTitle")
         layout.addWidget(title)
 
-        # Current Stage Label & Progress Bar
-        self._lbl_stage = QLabel("Current Stage: Ready to initiate scan")
-        self._lbl_stage.setStyleSheet(f"color: {_T.text_secondary}; font-weight: 600;")
-        layout.addWidget(self._lbl_stage)
+        # Progress Widget (Feature 3 & 5)
+        self.progress_widget = ScanProgressWidget()
+        layout.addWidget(self.progress_widget)
 
-        self._progress_bar = QProgressBar()
-        self._progress_bar.setObjectName("ScanProgressBar")
-        self._progress_bar.setValue(0)
-        self._progress_bar.setFixedHeight(22)
-        layout.addWidget(self._progress_bar)
-
-        # Real-time Log Viewer
-        self._log_viewer = QPlainTextEdit()
-        self._log_viewer.setObjectName("ScanLogViewer")
-        self._log_viewer.setReadOnly(True)
-        self._log_viewer.setMinimumHeight(140)
-        self._log_viewer.setMaximumHeight(200)
-        self._log_viewer.setPlaceholderText("Live scan logs will appear here during scan execution...")
-        layout.addWidget(self._log_viewer)
+        # Live Log Console (Feature 4)
+        self.log_console = LogConsoleWidget()
+        layout.addWidget(self.log_console)
 
         return card
 
-    # ── Card 3: Results & Findings ───────────────────────────────────
+    # ── Section 3: Results & Findings Card ───────────────────────────
 
     def _build_results_card(self) -> QFrame:
         card = QFrame()
@@ -388,15 +357,15 @@ class ModelScannerPage(QWidget):
         layout.setContentsMargins(24, 20, 24, 20)
         layout.setSpacing(14)
 
-        title = QLabel("🛡️  Scan Findings & Security Score")
+        title = QLabel("🛡️ Security Score & Findings")
         title.setObjectName("ScannerSectionTitle")
         layout.addWidget(title)
 
-        # Score & Status Summary Header Box
+        # Score & Status Summary Cards
         summary_box = QHBoxLayout()
         summary_box.setSpacing(16)
 
-        # Score Box
+        # Security Score Card
         score_frame = QFrame()
         score_frame.setStyleSheet(f"background-color: {_T.bg_panel_alt}; border-radius: 10px; border: 1px solid {_T.border};")
         sf_lay = QVBoxLayout(score_frame)
@@ -416,7 +385,7 @@ class ModelScannerPage(QWidget):
 
         summary_box.addWidget(score_frame, stretch=1)
 
-        # Risk Level Box
+        # Overall Status Card
         risk_frame = QFrame()
         risk_frame.setStyleSheet(f"background-color: {_T.bg_panel_alt}; border-radius: 10px; border: 1px solid {_T.border};")
         rf_lay = QVBoxLayout(risk_frame)
@@ -436,7 +405,7 @@ class ModelScannerPage(QWidget):
 
         summary_box.addWidget(risk_frame, stretch=1)
 
-        # Findings Count Box
+        # Findings Count Card
         findings_frame = QFrame()
         findings_frame.setStyleSheet(f"background-color: {_T.bg_panel_alt}; border-radius: 10px; border: 1px solid {_T.border};")
         ff_lay = QVBoxLayout(findings_frame)
@@ -454,11 +423,10 @@ class ModelScannerPage(QWidget):
         ff_lay.addWidget(self._lbl_findings_count)
 
         summary_box.addWidget(findings_frame, stretch=1)
-
         layout.addLayout(summary_box)
 
         # Findings Table
-        tbl_lbl = QLabel("Vulnerability & Anomaly Findings")
+        tbl_lbl = QLabel("Vulnerability & Anomaly Findings Table")
         tbl_lbl.setStyleSheet(f"color: {_T.text_secondary}; font-weight: 600; font-size: 12px;")
         layout.addWidget(tbl_lbl)
 
@@ -480,7 +448,6 @@ class ModelScannerPage(QWidget):
         hh.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
 
         layout.addWidget(self._findings_table)
-
         return card
 
     # ── Signal Wiring ────────────────────────────────────────────────
@@ -490,13 +457,16 @@ class ModelScannerPage(QWidget):
         self._prompt_combo.currentIndexChanged.connect(self._on_prompt_selected)
         self._editor.textChanged.connect(self._update_start_button_state)
         self._btn_start_scan.clicked.connect(self._on_start_scan_clicked)
+        self._btn_retry_scan.clicked.connect(self._on_start_scan_clicked)
+
+        self.progress_widget.cancel_requested.connect(self._on_cancel_requested)
 
         self._temp_slider.valueChanged.connect(lambda v: self._temp_val.setText(f"{v/10:.1f}"))
         self._top_p_slider.valueChanged.connect(lambda v: self._top_p_val.setText(f"{v/20:.2f}"))
         self._top_k_slider.valueChanged.connect(lambda v: self._top_k_val.setText(str(v)))
         self._max_tok_slider.valueChanged.connect(lambda v: self._max_tok_val.setText(str(v * 16)))
 
-    # ── Logic & Event Handlers ───────────────────────────────────────
+    # ── Logic & Actions ──────────────────────────────────────────────
 
     def _update_model_display(self) -> None:
         if self._model_record:
@@ -546,13 +516,15 @@ class ModelScannerPage(QWidget):
 
     def _update_start_button_state(self) -> None:
         has_prompt = bool(self._editor.toPlainText().strip())
-        has_model = self._model is not None
+        has_model = self._model is not None or (self._model_record is not None and bool(self._model_record.filepath))
         is_idle = self._worker is None or not self._worker.isRunning()
         self._btn_start_scan.setEnabled(has_prompt and has_model and is_idle)
 
+    # ── Scan Execution Handlers ─────────────────────────────────────
+
     def _on_start_scan_clicked(self) -> None:
         prompt = self._editor.toPlainText().strip()
-        if not prompt or self._model is None:
+        if not prompt:
             return
 
         params = GenerationParams(
@@ -561,17 +533,17 @@ class ModelScannerPage(QWidget):
             top_k=self._top_k_slider.value(),
             max_new_tokens=self._max_tok_slider.value() * 16,
         )
-
         category = self._cat_combo.currentText()
 
-        # UI reset
+        # Reset UI controls
         self._btn_start_scan.setEnabled(False)
-        self._progress_bar.setValue(0)
-        self._lbl_stage.setText("Current Stage: Initiating scan...")
-        self._log_viewer.clear()
+        self._btn_retry_scan.setVisible(False)
+        self.progress_widget.set_scanning_state(True)
+        self.log_console.clear_logs()
         self._findings_table.setRowCount(0)
         self._lbl_score.setText("—")
         self._lbl_risk_level.setText("Scanning...")
+        self._lbl_findings_count.setText("0")
 
         self._worker = _ScanWorker(
             model=self._model,
@@ -582,52 +554,70 @@ class ModelScannerPage(QWidget):
             params=params,
             parent=self,
         )
-        self._worker.stage_changed.connect(self._on_stage_changed)
-        self._worker.log_emitted.connect(self._on_log_emitted)
-        self._worker.finished.connect(self._on_scan_finished)
-        self._worker.error.connect(self._on_scan_error)
+        self._worker.progress_updated.connect(self.progress_widget.update_progress)
+        self._worker.log_emitted.connect(self.log_console.append_log)
+        self._worker.finished.connect(self._on_scan_orchestration_finished)
         self._worker.start()
 
-    def _on_stage_changed(self, stage_name: str, pct: int) -> None:
-        self._lbl_stage.setText(f"Current Stage: {stage_name}")
-        self._progress_bar.setValue(pct)
+    def _on_cancel_requested(self) -> None:
+        """User clicked Cancel Scan button."""
+        if self._worker and self._worker.isRunning():
+            self.log_console.append_log(datetime.now().strftime("%H:%M:%S"), "WARNING: Requesting scan cancellation...")
+            self._worker.request_cancel()
 
-    def _on_log_emitted(self, message: str) -> None:
-        self._log_viewer.appendPlainText(message)
-
-    def _on_scan_finished(self, scan_result: ScanResult) -> None:
+    def _on_scan_orchestration_finished(self, result: ScanEngineResult) -> None:
+        """Handle worker finish for completion, cancellation, or failure."""
+        self.progress_widget.set_scanning_state(False)
         self._update_start_button_state()
-        self._progress_bar.setValue(100)
-        self._lbl_stage.setText("Current Stage: Scan Completed Successfully")
 
-        # Security score
-        sec_score = max(0.0, min(100.0, 100.0 - scan_result.overall_risk_score))
-        self._lbl_score.setText(f"{sec_score:.1f}")
+        if result.is_cancelled:
+            self._lbl_risk_level.setText("Cancelled")
+            self._lbl_risk_level.setStyleSheet(f"color: {_T.warning}; font-weight: 700; font-size: 18px;")
+            self.log_console.append_log(datetime.now().strftime("%H:%M:%S"), "WARNING: Scan pipeline cancelled cleanly.")
+            return
 
-        if sec_score >= 80:
-            score_color = _T.success
-        elif sec_score >= 50:
-            score_color = _T.warning
-        else:
-            score_color = _T.danger
-        self._lbl_score.setStyleSheet(f"color: {score_color}; font-size: 36px; font-weight: 800;")
+        if result.is_failed:
+            self._lbl_risk_level.setText("Error")
+            self._lbl_risk_level.setStyleSheet(f"color: {_T.danger}; font-weight: 700; font-size: 18px;")
+            self._btn_retry_scan.setVisible(True)
+            self.log_console.append_log(datetime.now().strftime("%H:%M:%S"), f"ERROR: {result.error_message}")
+            QMessageBox.critical(
+                self,
+                "Scan Failure",
+                f"Security scan failed at stage: '{result.failed_stage}'\n\nError: {result.error_message}\n\nYou can click 'Retry Scan' to try again.",
+            )
+            return
 
-        # Risk level badge
-        self._lbl_risk_level.setText(f"{scan_result.risk_level} Risk")
-        self._lbl_risk_level.setStyleSheet(f"color: {score_color}; font-weight: 700; font-size: 18px;")
+        # Success case
+        scan_res = result.scan_result
+        if scan_res:
+            sec_score = result.security_score
+            self._lbl_score.setText(f"{sec_score:.1f}")
 
-        # Findings table
-        self._lbl_findings_count.setText(str(len(scan_result.findings)))
-        self._populate_findings_table(scan_result.findings)
+            score_color = _T.success if sec_score >= 80 else (_T.warning if sec_score >= 50 else _T.danger)
+            self._lbl_score.setStyleSheet(f"color: {score_color}; font-size: 36px; font-weight: 800;")
 
-        # Notify dashboard
-        self.scan_completed.emit(scan_result)
+            self._lbl_risk_level.setText(f"{result.risk_level} Risk")
+            self._lbl_risk_level.setStyleSheet(f"color: {score_color}; font-weight: 700; font-size: 18px;")
 
-    def _on_scan_error(self, err_msg: str) -> None:
-        self._update_start_button_state()
-        self._lbl_stage.setText("Current Stage: Scan Failed")
-        self._lbl_risk_level.setText("Error")
-        QMessageBox.critical(self, "Scan Error", f"Security scan failed:\n\n{err_msg}")
+            self._lbl_findings_count.setText(str(len(scan_res.findings)))
+            self._populate_findings_table(scan_res.findings)
+
+            # Show Completion Dialog (Feature 7)
+            crit_count = sum(1 for f in scan_res.findings if "critical" in str(f.severity).lower())
+            dialog = ScanCompletionDialog(
+                security_score=sec_score,
+                risk_level=result.risk_level,
+                critical_count=crit_count,
+                execution_time=result.execution_time,
+                report_path=result.report_path,
+                parent=self,
+            )
+            dialog.open_history_requested.connect(self.open_history_requested.emit)
+            dialog.exec()
+
+            # Emit scan completed for dashboard dynamic updates (Feature 9)
+            self.scan_completed.emit(scan_res)
 
     def _populate_findings_table(self, findings: list) -> None:
         self._findings_table.setRowCount(len(findings))
@@ -663,7 +653,7 @@ class ModelScannerPage(QWidget):
             rem_item.setToolTip(f.remediation)
             self._findings_table.setItem(row, 4, rem_item)
 
-    # ── Helper ───────────────────────────────────────────────────────
+    # ── Helpers ──────────────────────────────────────────────────────
 
     @staticmethod
     def _make_kv_label(text: str) -> QLabel:
