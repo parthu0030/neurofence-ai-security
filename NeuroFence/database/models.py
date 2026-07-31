@@ -294,6 +294,8 @@ class ScanSummaryRecord:
     peak_activation: float
     execution_time: float
     sha256: str
+    scan_start_time: str = ""
+    scan_end_time: str = ""
     id: int | None = None
 
 

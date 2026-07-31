@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -27,9 +27,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config.settings import ThemeColors
-from ui.cards import InfoPanelCard, QuickScanCard, RecentActivityCard, ScanHighlightsCard, StatCard
-from ui.header import HeaderWidget
-from ui.prompt_panel import PromptPanel
+from database.models import ModelRecord
 from ui.activation_panel import ActivationPanel
 from ui.analytics_page import AnalyticsPage
 from ui.cards import InfoPanelCard, QuickScanCard, RecentActivityCard, ScanHighlightsCard, StatCard
@@ -45,6 +43,46 @@ from ui.statusbar import StatusBarWidget
 
 log = logging.getLogger(__name__)
 _T = ThemeColors()
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  Background Dashboard Scan Worker Thread
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class DashboardScanWorker(QThread):
+    """Executes ScanEngineService in background for Dashboard Quick Scan."""
+
+    progress_updated = pyqtSignal(object)  # ProgressState
+    finished = pyqtSignal(object)          # ScanEngineResult
+
+    def __init__(
+        self,
+        model=None,
+        tokenizer=None,
+        model_record: ModelRecord | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._model = model
+        self._tokenizer = tokenizer
+        self._model_record = model_record
+
+    def run(self) -> None:
+        try:
+            from services.scan_engine_service import ScanEngineService
+            engine = ScanEngineService()
+            result = engine.run_orchestrated_scan(
+                model=self._model,
+                tokenizer=self._tokenizer,
+                model_record=self._model_record,
+                progress_callback=self.progress_updated.emit,
+            )
+            self.finished.emit(result)
+        except Exception as exc:
+            log.exception("DashboardScanWorker unhandled exception.")
+            from services.scan_engine_service import ScanEngineResult
+            self.finished.emit(ScanEngineResult(is_failed=True, error_message=str(exc)))
 
 
 class DashboardWindow(QWidget):
@@ -355,13 +393,10 @@ class DashboardWindow(QWidget):
         # Flash a success message in the bottom status bar
         self.status_bar.set_message("✔ Model uploaded successfully.")
 
-    # ── Scan / Load handler ────────────────────────────────────────
+    # ── Scan handler ───────────────────────────────────────────────
 
     def _handle_scan(self) -> None:
-        """Load the uploaded model and display inspection results."""
-        from database.database import DatabaseManager
-
-        # Try the stashed record first, then fall back to the DB
+        """Orchestrate the full backend security scan pipeline and track progress."""
         record = getattr(self, "_latest_record", None)
         if record is None:
             record = self._db.get_latest_model()
@@ -370,15 +405,48 @@ class DashboardWindow(QWidget):
             QMessageBox.warning(
                 self,
                 "No Model",
-                "Please upload a model file before loading.",
+                "Please upload a model file before scanning.",
             )
             return
 
-        from ui.loading_dialog import LoadingDialog
+        # Disable button & set initial progress UI state (Feature 4 & 5)
+        self.quick_scan.set_scanning_state(True)
+        self.status_bar.set_message("⏳ Security scan pipeline in progress...")
 
-        dialog = LoadingDialog(record, parent=self)
-        dialog.model_loaded.connect(self._on_model_loaded)
-        dialog.exec()
+        model = getattr(self, "_loaded_model", None)
+        tokenizer = getattr(self, "_loaded_tokenizer", None)
+
+        self._dashboard_worker = DashboardScanWorker(
+            model=model,
+            tokenizer=tokenizer,
+            model_record=record,
+            parent=self,
+        )
+        self._dashboard_worker.progress_updated.connect(self.quick_scan.update_progress_ui)
+        self._dashboard_worker.finished.connect(self._on_dashboard_scan_finished)
+        self._dashboard_worker.start()
+
+    def _on_dashboard_scan_finished(self, result) -> None:
+        """Handle dashboard scan pipeline completion."""
+        self.quick_scan.set_scanning_state(False)
+
+        if getattr(result, "is_failed", False):
+            err_msg = getattr(result, "error_message", "Unknown error")
+            self.status_bar.set_message(f"✖ Scan failed: {err_msg}")
+        else:
+            sec_score = getattr(result, "security_score", 100.0)
+            risk_lvl = getattr(result, "risk_level", "Clean")
+            self.status_bar.set_message(
+                f"✔ Security scan complete — Risk: {risk_lvl} (Score: {sec_score:.1f}/100)"
+            )
+
+        # Refresh dashboard summary cards & tables
+        self._update_stat_cards()
+        self.activity.refresh_scans()
+        self.highlights_card.refresh_highlights()
+        self.history_page.refresh_data()
+        self.analytics_page.refresh_data()
+        self.reports_page.refresh_data()
 
     def _on_model_loaded(self, result) -> None:
         """Handle a successful model load — update all UI panels."""

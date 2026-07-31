@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QMessageBox,
+    QProgressBar,
     QPushButton,
     QSizePolicy,
     QSpacerItem,
@@ -27,6 +28,7 @@ from PyQt6.QtWidgets import (
 )
 
 from config.settings import ThemeColors
+from services.progress_tracker_service import ProgressState
 from ui.styles import (
     ACTIVITY_STYLESHEET,
     CARD_STYLESHEET,
@@ -96,7 +98,7 @@ class StatCard(QFrame):
 
 
 class QuickScanCard(QFrame):
-    """Large card with upload button, drag-drop zone, and Scan button."""
+    """Large card with upload button, drag-drop zone, Start Scan button, and Progress UI."""
 
     # Emitted when the upload button is clicked.
     upload_requested = pyqtSignal()
@@ -170,13 +172,66 @@ class QuickScanCard(QFrame):
 
         layout.addSpacing(4)
 
-        # Scan / Load Model button (disabled until upload)
-        self.scan_btn = QPushButton("🔍  Load Model")
+        # Start Scan button (disabled until upload)
+        self.scan_btn = QPushButton("🚀  Start Scan")
         self.scan_btn.setObjectName("ScanBtn")
         self.scan_btn.setEnabled(False)
         self.scan_btn.setFixedHeight(44)
         self.scan_btn.clicked.connect(self.scan_requested.emit)
         layout.addWidget(self.scan_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+
+        # ── Progress UI (Feature 5) ──
+        self.progress_container = QFrame()
+        self.progress_container.setObjectName("DashboardProgressContainer")
+        self.progress_container.setStyleSheet(
+            f"QFrame#DashboardProgressContainer {{"
+            f"  background-color: {_T.bg_panel_alt};"
+            f"  border: 1px solid {_T.border_light};"
+            f"  border-radius: 8px;"
+            f"  padding: 10px;"
+            f"}}"
+        )
+        prog_lay = QVBoxLayout(self.progress_container)
+        prog_lay.setContentsMargins(12, 10, 12, 10)
+        prog_lay.setSpacing(8)
+
+        stage_head_row = QHBoxLayout()
+        self.lbl_stage = QLabel("Current Stage: Ready to initiate scan")
+        self.lbl_stage.setStyleSheet(
+            f"color: {_T.text_primary}; font-size: 12px; font-weight: 600;"
+        )
+        stage_head_row.addWidget(self.lbl_stage)
+
+        stage_head_row.addItem(
+            QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        )
+
+        self.lbl_percentage = QLabel("0%")
+        self.lbl_percentage.setStyleSheet(
+            f"color: {_T.accent_light}; font-size: 13px; font-weight: 700;"
+        )
+        stage_head_row.addWidget(self.lbl_percentage)
+        prog_lay.addLayout(stage_head_row)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setObjectName("DashboardProgressBar")
+        self.progress_bar.setValue(0)
+        self.progress_bar.setFixedHeight(18)
+        self.progress_bar.setTextVisible(False)
+        self.progress_bar.setStyleSheet(
+            f"QProgressBar {{"
+            f"  background-color: {_T.bg_dark};"
+            f"  border: 1px solid {_T.border};"
+            f"  border-radius: 6px;"
+            f"}}"
+            f"QProgressBar::chunk {{"
+            f"  background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {_T.accent}, stop:1 {_T.info});"
+            f"  border-radius: 5px;"
+            f"}}"
+        )
+        prog_lay.addWidget(self.progress_bar)
+
+        layout.addWidget(self.progress_container)
 
     # ── Public API ────────────────────────────────────────────────────
 
@@ -184,25 +239,44 @@ class QuickScanCard(QFrame):
         """Enable the Scan button after a valid model is uploaded."""
         self.scan_btn.setEnabled(True)
         self.scan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        # Force style re-evaluation for the enabled state
+        self.scan_btn.setText("🚀  Start Scan")
+        self.scan_btn.style().unpolish(self.scan_btn)
+        self.scan_btn.style().polish(self.scan_btn)
+        self.scan_btn.update()
+
+    def disable_scan_button(self) -> None:
+        """Disable the Scan button while a scan is actively running."""
+        self.scan_btn.setEnabled(False)
+        self.scan_btn.setCursor(Qt.CursorShape.ForbiddenCursor)
         self.scan_btn.style().unpolish(self.scan_btn)
         self.scan_btn.style().polish(self.scan_btn)
         self.scan_btn.update()
 
     def show_success(self, filename: str) -> None:
         """Display a success message below the format badges."""
-        self._success_label.setText("✔ Model uploaded successfully.")
+        self._success_label.setText(f"✔ Model uploaded: {filename}")
         self._success_label.show()
 
     def show_model_loaded(self) -> None:
-        """Update the button and label after a successful model load."""
+        """Update the label after a successful model load."""
         self._success_label.setText("✔ Model loaded & inspected successfully.")
         self._success_label.show()
-        self.scan_btn.setText("✔  Model Ready")
-        self.scan_btn.setEnabled(False)
-        self.scan_btn.style().unpolish(self.scan_btn)
-        self.scan_btn.style().polish(self.scan_btn)
-        self.scan_btn.update()
+
+    def update_progress_ui(self, state: ProgressState) -> None:
+        """Update stage label, percentage label, and progress bar."""
+        self.progress_bar.setValue(state.percentage_complete)
+        self.lbl_stage.setText(f"Current Stage: {state.stage_name}")
+        self.lbl_percentage.setText(f"{state.percentage_complete}%")
+
+    def set_scanning_state(self, scanning: bool) -> None:
+        """Update UI state during active scan pipeline execution."""
+        if scanning:
+            self.disable_scan_button()
+            self.progress_bar.setValue(0)
+            self.lbl_stage.setText("Current Stage: Preparing Scan...")
+            self.lbl_percentage.setText("0%")
+        else:
+            self.enable_scan_button()
 
 
 # ═══════════════════════════════════════════════════════════════════════════

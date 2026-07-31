@@ -33,7 +33,7 @@ from scanner.findings_generator import FindingsGenerator, ScanResult
 from services.activation_tracker_service import ActivationTrackerService
 from services.model_inspection_service import ModelInspectionService
 from services.model_loader_service import ModelLoaderService
-from services.progress_tracker import ProgressState, ProgressTracker
+from services.progress_tracker_service import ProgressState, ProgressTrackerService
 from services.prompt_execution_service import GenerationParams, PromptExecutionService
 from services.report_generation_service import ReportData, ReportGenerationService
 from services.scan_history_service import ScanHistoryService
@@ -75,7 +75,7 @@ class ScanEngineService:
         self._model_loader = ModelLoaderService()
         self._model_inspector = ModelInspectionService()
         self._report_service = ReportGenerationService()
-        self._tracker = ProgressTracker()
+        self._tracker = ProgressTrackerService()
 
     def run_orchestrated_scan(
         self,
@@ -91,22 +91,20 @@ class ScanEngineService:
         log_callback: Callable[[str, str], None] | None = None,
         cancel_check: Callable[[], bool] | None = None,
     ) -> ScanEngineResult:
-        """Run the 10-step end-to-end orchestrated security scan.
+        """Run the end-to-end orchestrated security scan pipeline.
 
-        Args:
-            model: Pre-loaded HF model (optional).
-            tokenizer: Pre-loaded HF tokenizer (optional).
-            model_record: Uploaded model metadata record from DB (optional).
-            model_path: Path to model file if model is not pre-loaded (optional).
-            prompt: Target security prompt.
-            category: Category label for prompt.
-            params: Hyper-parameters for prompt execution.
-            progress_callback: Callable emitting ProgressState.
-            log_callback: Callable emitting (timestamp_str, message_str).
-            cancel_check: Callable returning True if cancellation requested.
-
-        Returns:
-            A populated ScanEngineResult object.
+        Sequence:
+            1. Preparing Scan...
+            2. Validating Model...
+            3. Extracting Metadata...
+            4. SHA256 Verification...
+            5. Loading Model...
+            6. Executing Prompts...
+            7. Capturing Activations...
+            8. Analyzing Behaviour...
+            9. Generating Findings...
+            10. Saving Results...
+            11. Scan Completed.
         """
         def _log(msg: str) -> None:
             now_str = datetime.now().strftime("%H:%M:%S")
@@ -129,11 +127,12 @@ class ScanEngineService:
 
         result = ScanEngineResult()
         self._tracker.start()
-        start_time = time.time()
+        start_time_seconds = time.time()
+        scan_start_time_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         try:
-            # ── Stage 1: Initialization ──────────────────────────────────
-            _notify_progress("INIT", "Initializing Scan Engine...")
+            # ── Stage 1: Preparation ─────────────────────────────────────
+            _notify_progress("PREPARE", "Preparing Scan Engine...")
             _log("Starting NeuroFence Security Scan Pipeline...")
 
             # ── Stage 2: Model Validation ────────────────────────────────
@@ -189,8 +188,8 @@ class ScanEngineService:
 
             model_id = model_record.id if model_record and model_record.id else 1
 
-            # ── Stage 6: Prompt Execution & Activation Hooking ───────────
-            _notify_progress("PROMPT", "Registering Layer Hooks & Executing Prompt...")
+            # ── Stage 6: Prompt Execution ────────────────────────────────
+            _notify_progress("PROMPT", "Executing Test Prompts & Intercepting Activations...")
             _log(f"Executing test prompt ({category}): '{prompt[:40]}...'")
 
             hooks_registered = self._activation_tracker.register_hooks(model)
@@ -209,7 +208,7 @@ class ScanEngineService:
                 _log(f"Prompt execution complete ({exec_res.inference_time:.3f}s). Response generated.")
 
                 # ── Stage 7: Activation Tracking ─────────────────────────
-                _notify_progress("ACTIVATION", "Capturing & Summarizing Layer Activations...")
+                _notify_progress("ACTIVATION", "Capturing Layer Activations...")
                 activation_summary = (
                     self._activation_tracker.process_activations()
                     if hooks_registered
@@ -226,7 +225,7 @@ class ScanEngineService:
                 self._activation_tracker.remove_hooks()
 
             # ── Stage 8: Behavior Analysis & Anomaly Detection ───────────
-            _notify_progress("BEHAVIOR", "Analyzing Behavior & Detecting Layer Anomalies...")
+            _notify_progress("BEHAVIOR", "Analyzing Behavior & Layer Anomalies...")
             behavior = self._behavior_analyzer.analyze(
                 response_text=exec_res.response,
                 prompt_text=prompt,
@@ -236,8 +235,8 @@ class ScanEngineService:
             anomalies = self._anomaly_detector.detect(activation_summary)
             _log(f"Anomaly detector identified {len(anomalies)} layer activation anomalies.")
 
-            # ── Stage 9: Security Findings & Database Save ──────────────
-            _notify_progress("FINDINGS", "Generating Security Findings & Calculating Risk Score...")
+            # ── Stage 9: Security Findings ──────────────────────────────
+            _notify_progress("FINDINGS", "Generating Security Findings...")
             scan_result = self._findings_generator.generate(
                 behavior=behavior,
                 anomalies=anomalies,
@@ -245,10 +244,12 @@ class ScanEngineService:
             sec_score = max(0.0, min(100.0, 100.0 - scan_result.overall_risk_score))
             _log(f"Security score calculated: {sec_score:.1f}/100 (Risk: {scan_result.risk_level})")
 
-            _notify_progress("SAVE", "Persisting Scan Findings to SQLite Database...")
+            # ── Stage 10: Persist Summary to Database ───────────────────
+            _notify_progress("SAVE", "Persisting Scan Summary to SQLite...")
             avg_act = getattr(activation_summary, "average_activation", 0.0) if activation_summary else 0.0
             peak_act = getattr(activation_summary, "peak_activation", 0.0) if activation_summary else 0.0
-            elapsed_time = round(time.time() - start_time, 3)
+            elapsed_time = round(time.time() - start_time_seconds, 3)
+            scan_end_time_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
             scan_id = self._persist_scan(
                 model_id=model_id,
@@ -258,21 +259,13 @@ class ScanEngineService:
                 average_activation=avg_act,
                 peak_activation=peak_act,
                 sha256=sha256_fp,
+                scan_start_time=scan_start_time_iso,
+                scan_end_time=scan_end_time_iso,
             )
             _log(f"Scan results successfully stored in database (Scan ID #{scan_id}).")
 
-            # ── Stage 10: Report Update ─────────────────────────────────
-            _notify_progress("REPORT", "Generating PDF Forensic Report...")
-            report_path = None
-            try:
-                if scan_id and scan_id > 0:
-                    report_data = self._report_service.collect_report_data(scan_id)
-                    report_path = self._report_service.generate_pdf(report_data)
-                    _log(f"Forensic report generated: {Path(report_path).name}")
-            except Exception as r_err:
-                _log(f"Report generation note: {r_err}")
-
-            _notify_progress("COMPLETE", "Scan Completed Successfully")
+            # ── Stage 11: Completion ────────────────────────────────────
+            _notify_progress("COMPLETE", "Scan Completed.")
             _log(f"Scan pipeline finished in {elapsed_time:.2f}s. All checks passed.")
 
             result.scan_id = scan_id or 0
@@ -280,7 +273,6 @@ class ScanEngineService:
             result.execution_time = elapsed_time
             result.security_score = sec_score
             result.risk_level = scan_result.risk_level
-            result.report_path = report_path
             return result
 
         except ScanCancelledException:
@@ -310,9 +302,13 @@ class ScanEngineService:
         average_activation: float = 0.0,
         peak_activation: float = 0.0,
         sha256: str = "",
+        scan_start_time: str | None = None,
+        scan_end_time: str | None = None,
     ) -> int | None:
         """Store scan record, security findings, and scan summary in database."""
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        start_time_str = scan_start_time or now
+        end_time_str = scan_end_time or now
 
         scan_record = SecurityScanRecord(
             model_id=model_id,
@@ -369,6 +365,8 @@ class ScanEngineService:
                 peak_activation=peak_activation,
                 execution_time=execution_time,
                 sha256=sha256,
+                scan_start_time=start_time_str,
+                scan_end_time=end_time_str,
             )
 
             return scan_id

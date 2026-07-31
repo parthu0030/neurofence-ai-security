@@ -12,8 +12,8 @@ class TestProgressTracker(unittest.TestCase):
         tracker = ProgressTracker()
         state = tracker.start()
 
-        self.assertEqual(state.stage_id, "INIT")
-        self.assertEqual(state.progress_pct, 5)
+        self.assertEqual(state.stage_id, "PREPARE")
+        self.assertEqual(state.percentage_complete, 5)
         self.assertGreaterEqual(state.elapsed_seconds, 0.0)
         self.assertFalse(state.is_cancelled)
         self.assertFalse(state.is_failed)
@@ -24,11 +24,11 @@ class TestProgressTracker(unittest.TestCase):
 
         state = tracker.advance_to_stage("PROMPT")
         self.assertEqual(state.stage_id, "PROMPT")
-        self.assertEqual(state.progress_pct, 62)
+        self.assertEqual(state.percentage_complete, 65)
 
         state_comp = tracker.advance_to_stage("COMPLETE")
         self.assertEqual(state_comp.stage_id, "COMPLETE")
-        self.assertEqual(state_comp.progress_pct, 100)
+        self.assertEqual(state_comp.percentage_complete, 100)
 
     def test_progress_tracker_cancellation(self):
         tracker = ProgressTracker()
@@ -105,7 +105,7 @@ class TestScanEngineService(unittest.TestCase):
         self.assertFalse(result.is_failed)
         self.assertLessEqual(result.security_score, 100.0)
         self.assertTrue(len(stages_logged) > 0)
-        self.assertIn("INIT", stages_logged)
+        self.assertIn("PREPARE", stages_logged)
         self.assertIn("COMPLETE", stages_logged)
         self.assertTrue(len(logs_received) > 0)
 

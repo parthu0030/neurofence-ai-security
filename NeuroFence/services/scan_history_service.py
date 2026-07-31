@@ -52,10 +52,17 @@ class ScanHistoryService:
         peak_activation: float = 0.0,
         execution_time: float = 0.0,
         sha256: str = "",
+        scan_start_time: str | None = None,
+        scan_end_time: str | None = None,
     ) -> int:
         """Store a completed scan summary into the database."""
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         if not scan_date:
-            scan_date = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            scan_date = now_str
+        if not scan_start_time:
+            scan_start_time = scan_date
+        if not scan_end_time:
+            scan_end_time = now_str
 
         record = ScanSummaryRecord(
             model_id=model_id,
@@ -70,6 +77,8 @@ class ScanHistoryService:
             peak_activation=round(float(peak_activation), 6),
             execution_time=round(float(execution_time), 3),
             sha256=sha256,
+            scan_start_time=scan_start_time,
+            scan_end_time=scan_end_time,
         )
 
         try:
