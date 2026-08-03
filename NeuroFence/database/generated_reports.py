@@ -11,6 +11,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+# pyrefly: ignore [missing-import]
 from database.models import GeneratedReportRecord
 
 log = logging.getLogger(__name__)

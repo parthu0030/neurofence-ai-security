@@ -28,12 +28,15 @@ from PyQt6.QtWidgets import (
 
 from config.settings import ThemeColors
 from database.models import ModelRecord
+from services.scan_history_service import ScanHistoryService
+from services.scan_notification_service import ScanNotificationService
 from ui.activation_panel import ActivationPanel
 from ui.analytics_page import AnalyticsPage
 from ui.cards import InfoPanelCard, QuickScanCard, RecentActivityCard, ScanHighlightsCard, StatCard
 from ui.comparison_page import ComparisonPage
 from ui.header import HeaderWidget
 from ui.history_page import ScanHistoryPage
+from ui.notification_manager import NotificationManager
 from ui.prompt_panel import PromptPanel
 from ui.reports_page import ReportsPage
 from ui.scanner_page import ModelScannerPage
@@ -120,6 +123,9 @@ class DashboardWindow(QWidget):
         from database.database import DatabaseManager
         self._db = DatabaseManager()
 
+        self._notifier = ScanNotificationService.get_instance()
+        self._history_service = ScanHistoryService(self._db)
+
         self._build_ui()
         self._connect_signals()
         self._update_stat_cards()
@@ -197,6 +203,18 @@ class DashboardWindow(QWidget):
         right_col.addWidget(self.status_bar)
 
         root.addLayout(right_col, stretch=1)
+
+        # Notification Toast Overlay Manager
+        self.notification_manager = NotificationManager(self)
+        self.notification_manager.raise_()
+
+    def resizeEvent(self, event) -> None:
+        """Keep notification overlay anchored top-right on resize."""
+        super().resizeEvent(event)
+        if hasattr(self, "notification_manager"):
+            self.notification_manager.setGeometry(
+                self.width() - 440, 20, 420, self.height() - 40
+            )
 
     # ── Placeholder page builder ───────────────────────────────────
 
@@ -290,15 +308,20 @@ class DashboardWindow(QWidget):
         # Prompt execution → activation tracking pipeline
         self.prompt_panel.prompt_executed.connect(self._on_prompt_executed)
 
-        # Scanner pipeline → Dashboard synchronization
+        # Scanner pipeline → Dashboard synchronization & status bar
         self.scanner_page.scan_completed.connect(self._on_scan_completed)
         self.scanner_page.open_history_requested.connect(self._on_open_history_nav_requested)
+        self.scanner_page.status_changed.connect(self._on_scanner_status_changed)
 
         # Scan History → Multi-Scan Comparison pipeline
         self.history_page.compare_requested.connect(self._on_compare_scans_requested)
 
         # Dashboard Highlights Quick Compare trigger
         self.highlights_card.quick_compare_requested.connect(self._on_quick_compare_clicked)
+
+    def _on_scanner_status_changed(self, state: str, details: str) -> None:
+        """Update bottom status bar from ModelScannerPage events."""
+        self.status_bar.set_status_state(state, details)
 
     def _on_open_history_nav_requested(self) -> None:
         """Switch navigation stack to history page."""
@@ -353,14 +376,14 @@ class DashboardWindow(QWidget):
     def _on_scan_completed(self, scan_result) -> None:
         """Automatically synchronize status across all UI components after a scan."""
         # 1. Update status bar
-        self.status_bar.set_message(
-            f"✔ Security scan complete — Risk: {scan_result.risk_level} ({scan_result.overall_risk_score:.1f}%)"
+        self.status_bar.set_status_state(
+            "Completed", f"Risk: {scan_result.risk_level} ({scan_result.overall_risk_score:.1f}%)"
         )
 
         # 2. Update dashboard stat cards
         self._update_stat_cards()
 
-        # 3. Refresh dynamic pages
+        # 3. Refresh dynamic pages automatically
         self.activity.refresh_scans()
         self.highlights_card.refresh_highlights()
         self.history_page.refresh_data()
@@ -390,8 +413,9 @@ class DashboardWindow(QWidget):
         self.quick_scan.enable_scan_button()
         self.quick_scan.show_success(record.filename)
 
-        # Flash a success message in the bottom status bar
-        self.status_bar.set_message("✔ Model uploaded successfully.")
+        # Status bar update & Trigger Toast Notification
+        self.status_bar.set_status_state("Ready", f"Model '{record.filename}' uploaded")
+        self._notifier.notify_model_uploaded(record.filename)
 
     # ── Scan handler ───────────────────────────────────────────────
 
@@ -409,9 +433,10 @@ class DashboardWindow(QWidget):
             )
             return
 
-        # Disable button & set initial progress UI state (Feature 4 & 5)
+        # Disable button & set initial progress UI state
         self.quick_scan.set_scanning_state(True)
-        self.status_bar.set_message("⏳ Security scan pipeline in progress...")
+        self.status_bar.set_status_state("Scanning...", record.filename)
+        self._notifier.notify_scan_started(record.filename)
 
         model = getattr(self, "_loaded_model", None)
         tokenizer = getattr(self, "_loaded_tokenizer", None)
@@ -422,9 +447,14 @@ class DashboardWindow(QWidget):
             model_record=record,
             parent=self,
         )
-        self._dashboard_worker.progress_updated.connect(self.quick_scan.update_progress_ui)
+        self._dashboard_worker.progress_updated.connect(self._on_dashboard_progress_updated)
         self._dashboard_worker.finished.connect(self._on_dashboard_scan_finished)
         self._dashboard_worker.start()
+
+    def _on_dashboard_progress_updated(self, state) -> None:
+        self.quick_scan.update_progress_ui(state)
+        if state.stage_id == "SAVE":
+            self.status_bar.set_status_state("Saving...", "Writing SQLite record")
 
     def _on_dashboard_scan_finished(self, result) -> None:
         """Handle dashboard scan pipeline completion."""
@@ -432,15 +462,15 @@ class DashboardWindow(QWidget):
 
         if getattr(result, "is_failed", False):
             err_msg = getattr(result, "error_message", "Unknown error")
-            self.status_bar.set_message(f"✖ Scan failed: {err_msg}")
+            self.status_bar.set_status_state("Failed", err_msg)
+            self._notifier.notify_scan_failed("Quick Scan", err_msg)
         else:
             sec_score = getattr(result, "security_score", 100.0)
             risk_lvl = getattr(result, "risk_level", "Clean")
-            self.status_bar.set_message(
-                f"✔ Security scan complete — Risk: {risk_lvl} (Score: {sec_score:.1f}/100)"
-            )
+            self.status_bar.set_status_state("Completed", f"Risk: {risk_lvl} ({sec_score:.1f}/100)")
+            self._notifier.notify_scan_completed(sec_score, risk_lvl)
 
-        # Refresh dashboard summary cards & tables
+        # Automatic Refresh across all pages
         self._update_stat_cards()
         self.activity.refresh_scans()
         self.highlights_card.refresh_highlights()
@@ -460,8 +490,8 @@ class DashboardWindow(QWidget):
         # Update the quick scan card
         self.quick_scan.show_model_loaded()
 
-        # Flash a success message in the bottom status bar
-        self.status_bar.set_message("✔ Model loaded successfully — ready for analysis.")
+        # Flash status bar update
+        self.status_bar.set_status_state("Ready", f"Model '{result.model_name}' loaded")
 
         # Provide the model and tokenizer to the prompt panel
         model_id = getattr(self._latest_record, "id", 0) or 0
@@ -481,7 +511,6 @@ class DashboardWindow(QWidget):
 
         # ── Register activation hooks ────────────────────────────────
         self._setup_activation_tracker(result.model_ref)
-        self._setup_activation_tracker(result.model_ref)
 
     # ── Activation tracking ────────────────────────────────────────
 
@@ -498,168 +527,76 @@ class DashboardWindow(QWidget):
 
         if success:
             log.info(
-                "Activation hooks registered on %d layers.",
+                "ActivationTrackerService registered hooks on %d layers.",
                 self._activation_tracker.layer_count,
             )
-            self.status_bar.set_message(
-                f"✔ Activation hooks registered on "
-                f"{self._activation_tracker.layer_count} layers."
-            )
-        else:
-            log.warning("No transformer layers found for activation tracking.")
-            QMessageBox.information(
-                self,
-                "Activation Tracking",
-                "No transformer layers were detected in this model.\n\n"
-                "Activation tracking will be unavailable.",
-            )
+            self.activation_panel.set_tracker(self._activation_tracker)
 
     def _on_prompt_executed(self, result) -> None:
-        """Process activations after a successful prompt execution.
-
-        This is triggered by the ``prompt_executed`` signal from the
-        :class:`PromptPanel`.  The flow is:
-
-        1. Compute activation summaries from the captured forward hooks.
-        2. Update the Activation Tracking panel UI.
-        3. Persist summaries to the ``activation_history`` table.
-        """
-        if result.status != "success":
-            return
-
-        if self._activation_tracker is None or not self._activation_tracker.has_hooks:
-            log.warning("Activation tracker not available — skipping.")
-            return
-
-        try:
+        """Forward prompt execution results to the Activation Tracking panel."""
+        if self._activation_tracker is not None:
             summary = self._activation_tracker.process_activations()
+            self.activation_panel.update_activations(summary, result.response)
 
-            if summary is None or not summary.capture_successful:
-                log.warning("Activation capture returned no data.")
-                self.status_bar.set_message(
-                    "⚠ Activation capture returned no data."
-                )
-                return
-
-            # Update the Activation Tracking panel
-            self.activation_panel.update_activation_data(summary)
-
-            # Persist to SQLite
-            self._save_activation_history(summary)
-
-            # Update status bar
-            self.status_bar.set_message(
-                f"✔ Captured activations from {summary.layers_captured} layers "
-                f"| Avg: {summary.average_activation:.6f} "
-                f"| Peak: {summary.peak_activation:.4f}"
-            )
-
-            log.info(
-                "Activation tracking complete — %d layers captured.",
-                summary.layers_captured,
-            )
-
-        except Exception as exc:
-            log.exception("Activation processing failed: %s", exc)
-            self.status_bar.set_message("✖ Activation processing failed.")
-            QMessageBox.warning(
-                self,
-                "Activation Error",
-                f"Failed to process activations:\n\n{exc}",
-            )
-
-    def _save_activation_history(self, summary) -> None:
-        """Persist activation summaries to the database."""
-        try:
-            from database.models import ActivationHistoryRecord
-
-            prompt_id = self._db.get_latest_prompt_id()
-
-            if prompt_id is None:
-                log.warning("No prompt_history record found — skipping activation save.")
-                return
-
-            now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            records = [
-                ActivationHistoryRecord(
-                    prompt_id=prompt_id,
-                    layer_number=la.layer_number,
-                    mean=la.mean,
-                    std=la.std,
-                    minimum=la.min,
-                    maximum=la.max,
-                    norm=la.norm,
-                    tensor_shape=la.tensor_shape,
-                    created_at=now,
-                )
-                for la in summary.layers
-            ]
-
-            self._db.insert_activation_batch(records)
-            log.info(
-                "Saved %d activation records for prompt_id=%d.",
-                len(records),
-                prompt_id,
-            )
-
-        except Exception as exc:
-            log.exception("Failed to save activation history: %s", exc)
-            self.status_bar.set_message("⚠ Failed to save activation data.")
-
-    # ── Stat cards builder ─────────────────────────────────────────
+    # ── Stat Cards Helper ──────────────────────────────────────────
 
     def _build_stat_cards(self) -> QHBoxLayout:
-        row = QHBoxLayout()
-        row.setSpacing(16)
+        cards_layout = QHBoxLayout()
+        cards_layout.setSpacing(16)
 
-        self._stat_scanned = StatCard("🔬", "0", "Models Scanned", accent_color=_T.accent)
-        self._stat_threats = StatCard("🛡️", "0", "Threats Detected", accent_color=_T.danger)
-        self._stat_risk = StatCard("📊", "0%", "Avg Risk Score", accent_color=_T.warning)
-        self._stat_reports = StatCard("📄", "0", "Reports Generated", accent_color=_T.info)
+        self.card_total_scans = StatCard(
+            icon="🔍",
+            value="0",
+            label="TOTAL SCANS",
+            accent_color=_T.accent,
+        )
+        cards_layout.addWidget(self.card_total_scans)
 
-        for card in (self._stat_scanned, self._stat_threats, self._stat_risk, self._stat_reports):
-            card.setSizePolicy(
-                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-            )
-            row.addWidget(card)
+        self.card_sec_score = StatCard(
+            icon="🛡️",
+            value="100",
+            label="SECURITY SCORE",
+            accent_color=_T.success,
+        )
+        cards_layout.addWidget(self.card_sec_score)
 
-        return row
+        self.card_threats = StatCard(
+            icon="⚠️",
+            value="0",
+            label="THREATS DETECTED",
+            accent_color=_T.warning,
+        )
+        cards_layout.addWidget(self.card_threats)
+
+        self.card_active_model = StatCard(
+            icon="🧠",
+            value="None",
+            label="ACTIVE MODEL",
+            accent_color=_T.info,
+        )
+        cards_layout.addWidget(self.card_active_model)
+
+        return cards_layout
 
     def _update_stat_cards(self) -> None:
-        """Update top-level dashboard stat cards from database aggregates."""
+        """Fetch summary stats from database and refresh stat cards."""
         try:
-            from services.scan_history_service import ScanHistoryService
+            scans = self._history_service.get_all_scans()
+            metrics = self._history_service.get_scan_metrics(scans)
 
-            service = ScanHistoryService(self._db)
-            scans = service.get_all_scans()
-            metrics = service.get_scan_metrics(scans)
+            self.card_total_scans.set_value(str(metrics.total_scans))
+            self.card_sec_score.set_value(f"{metrics.average_security_score:.0f}")
 
-            # Count total findings as threats
-            total_threats = sum(
-                int(s.get("critical_count", 0))
-                + int(s.get("high_count", 0))
-                + int(s.get("medium_count", 0))
+            threats_count = sum(
+                int(s.get("critical_count", 0)) + int(s.get("high_count", 0))
                 for s in scans
             )
+            self.card_threats.set_value(str(threats_count))
 
-            reports_count = len(self._db.get_all_generated_reports())
-
-            self._stat_scanned.set_value(str(metrics.total_scans))
-            self._stat_threats.set_value(str(total_threats))
-            # Calculate risk score as 100 - avg_security_score
-            avg_risk = max(0.0, 100.0 - metrics.average_security_score) if metrics.total_scans > 0 else 0.0
-            self._stat_risk.set_value(f"{avg_risk:.1f}%")
-            self._stat_reports.set_value(str(reports_count))
-
-        except Exception as exc:
-            log.exception("Failed to update dashboard stat cards: %s", exc)
-
-    # ── Cleanup ────────────────────────────────────────────────────
-
-    def closeEvent(self, event) -> None:
-        """Remove activation hooks when the window closes."""
-        if self._activation_tracker is not None:
-            self._activation_tracker.remove_hooks()
-            log.info("Activation hooks removed on window close.")
-        super().closeEvent(event)
-
+            latest_model = self._db.get_latest_model()
+            if latest_model:
+                self.card_active_model.set_value(latest_model.filename)
+            else:
+                self.card_active_model.set_value("None")
+        except Exception:
+            log.exception("Failed to update dashboard stat cards from database.")

@@ -42,8 +42,9 @@ from scanner.findings_generator import ScanResult
 from services.progress_tracker import ProgressState
 from services.prompt_execution_service import GenerationParams
 from services.scan_engine_service import ScanEngineResult, ScanEngineService
+from services.scan_notification_service import ScanNotificationService
 from ui.completion_dialog import ScanCompletionDialog
-from ui.log_console import LogConsoleWidget
+from ui.scan_log_panel import ScanLogPanel
 from ui.scan_progress_widget import ScanProgressWidget
 from ui.styles import SCANNER_PAGE_STYLESHEET
 
@@ -122,10 +123,12 @@ class ModelScannerPage(QWidget):
     Signals:
         scan_completed: Emitted when a scan finishes successfully with ScanEngineResult.
         open_history_requested: Emitted when completion dialog requests scan history.
+        status_changed: Emitted to update status bar state string.
     """
 
     scan_completed = pyqtSignal(object)
     open_history_requested = pyqtSignal()
+    status_changed = pyqtSignal(str, str)  # (state, details)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -137,6 +140,8 @@ class ModelScannerPage(QWidget):
         self._model_record: ModelRecord | None = None
         self._inspection_result: ModelInspectionResult | None = None
         self._worker: _ScanWorker | None = None
+
+        self._notifier = ScanNotificationService.get_instance()
 
         self._build_ui()
         self._connect_signals()
@@ -337,12 +342,12 @@ class ModelScannerPage(QWidget):
         title.setObjectName("ScannerSectionTitle")
         layout.addWidget(title)
 
-        # Progress Widget (Feature 3 & 5)
+        # Progress Widget
         self.progress_widget = ScanProgressWidget()
         layout.addWidget(self.progress_widget)
 
-        # Live Log Console (Feature 4)
-        self.log_console = LogConsoleWidget()
+        # Live Scan Log Console Panel
+        self.log_console = ScanLogPanel()
         layout.addWidget(self.log_console)
 
         return card
@@ -545,6 +550,11 @@ class ModelScannerPage(QWidget):
         self._lbl_risk_level.setText("Scanning...")
         self._lbl_findings_count.setText("0")
 
+        # Emit Status Bar Update & Trigger Notification
+        model_name = self._lbl_model_name.text()
+        self.status_changed.emit("Scanning...", f"Model: {model_name}")
+        self._notifier.notify_scan_started(model_name)
+
         self._worker = _ScanWorker(
             model=self._model,
             tokenizer=self._tokenizer,
@@ -554,15 +564,21 @@ class ModelScannerPage(QWidget):
             params=params,
             parent=self,
         )
-        self._worker.progress_updated.connect(self.progress_widget.update_progress)
+        self._worker.progress_updated.connect(self._on_worker_progress_updated)
         self._worker.log_emitted.connect(self.log_console.append_log)
         self._worker.finished.connect(self._on_scan_orchestration_finished)
         self._worker.start()
+
+    def _on_worker_progress_updated(self, state: ProgressState) -> None:
+        self.progress_widget.update_progress(state)
+        if state.stage_id == "SAVE":
+            self.status_changed.emit("Saving...", "Writing scan record to SQLite")
 
     def _on_cancel_requested(self) -> None:
         """User clicked Cancel Scan button."""
         if self._worker and self._worker.isRunning():
             self.log_console.append_log(datetime.now().strftime("%H:%M:%S"), "WARNING: Requesting scan cancellation...")
+            self.status_changed.emit("Cancelled", "Aborting scan pipeline...")
             self._worker.request_cancel()
 
     def _on_scan_orchestration_finished(self, result: ScanEngineResult) -> None:
@@ -574,13 +590,17 @@ class ModelScannerPage(QWidget):
             self._lbl_risk_level.setText("Cancelled")
             self._lbl_risk_level.setStyleSheet(f"color: {_T.warning}; font-weight: 700; font-size: 18px;")
             self.log_console.append_log(datetime.now().strftime("%H:%M:%S"), "WARNING: Scan pipeline cancelled cleanly.")
+            self.status_changed.emit("Cancelled", "Scan aborted by user")
+            self._notifier.notify_scan_cancelled()
             return
 
         if result.is_failed:
-            self._lbl_risk_level.setText("Error")
+            self._lbl_risk_level.setText("Failed")
             self._lbl_risk_level.setStyleSheet(f"color: {_T.danger}; font-weight: 700; font-size: 18px;")
             self._btn_retry_scan.setVisible(True)
-            self.log_console.append_log(datetime.now().strftime("%H:%M:%S"), f"ERROR: {result.error_message}")
+            self.log_console.append_log(datetime.now().strftime("%H:%M:%S"), f"ERROR: [{result.failed_stage}] {result.error_message}")
+            self.status_changed.emit("Failed", result.failed_stage or "Error")
+            self._notifier.notify_scan_failed(result.failed_stage or "Execution", result.error_message or "Unknown Error")
             QMessageBox.critical(
                 self,
                 "Scan Failure",
@@ -603,20 +623,32 @@ class ModelScannerPage(QWidget):
             self._lbl_findings_count.setText(str(len(scan_res.findings)))
             self._populate_findings_table(scan_res.findings)
 
-            # Show Completion Dialog (Feature 7)
+            # Calculate finding breakdowns
             crit_count = sum(1 for f in scan_res.findings if "critical" in str(f.severity).lower())
+            high_count = sum(1 for f in scan_res.findings if "high" in str(f.severity).lower())
+            med_count = sum(1 for f in scan_res.findings if "med" in str(f.severity).lower())
+            low_count = sum(1 for f in scan_res.findings if "low" in str(f.severity).lower())
+
+            # Notifications & Status bar
+            self.status_changed.emit("Completed", f"Risk: {result.risk_level} ({sec_score:.1f}/100)")
+            self._notifier.notify_scan_completed(sec_score, result.risk_level)
+
+            # Show Completion Dialog
             dialog = ScanCompletionDialog(
                 security_score=sec_score,
                 risk_level=result.risk_level,
-                critical_count=crit_count,
                 execution_time=result.execution_time,
+                critical_count=crit_count,
+                high_count=high_count,
+                medium_count=med_count,
+                low_count=low_count,
                 report_path=result.report_path,
                 parent=self,
             )
             dialog.open_history_requested.connect(self.open_history_requested.emit)
             dialog.exec()
 
-            # Emit scan completed for dashboard dynamic updates (Feature 9)
+            # Emit scan completed for automatic dashboard/history/analytics/reports refresh
             self.scan_completed.emit(scan_res)
 
     def _populate_findings_table(self, findings: list) -> None:

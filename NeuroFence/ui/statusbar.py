@@ -1,7 +1,7 @@
 """Bottom status bar widget for NeuroFence.
 
-Displays application readiness, Python version,
-placeholder memory usage, and the application version.
+Displays application readiness, Python version, memory usage,
+application version, and real-time scan pipeline status indicator states.
 """
 
 from __future__ import annotations
@@ -41,9 +41,10 @@ class StatusBarWidget(QFrame):
         layout.setContentsMargins(16, 0, 16, 0)
         layout.setSpacing(24)
 
-        # Ready indicator
+        # Status dot & state indicator
         self._status_dot = QLabel("●")
         self._status_dot.setObjectName("StatusBarReady")
+        self._status_dot.setStyleSheet("color: #22c55e; font-size: 11px;")
         layout.addWidget(self._status_dot)
 
         self._status_text = QLabel("Ready")
@@ -58,12 +59,7 @@ class StatusBarWidget(QFrame):
 
         layout.addWidget(self._divider())
 
-        # Memory usage placeholder
-        layout.addWidget(self._info_label("Memory: 124 MB"))
-
-        layout.addWidget(self._divider())
-
-        # Platform
+        # System Architecture
         layout.addWidget(self._info_label(f"{platform.system()} {platform.machine()}"))
 
         # Push version to the right
@@ -87,18 +83,28 @@ class StatusBarWidget(QFrame):
         div.setStyleSheet("color: #2a3550; font-size: 11px;")
         return div
 
-    # ── Public API ────────────────────────────────────────────────
+    # ── Public Status API ──────────────────────────────────────────
+
+    def set_status_state(self, state: str, details: str = "") -> None:
+        """Update status bar state (Ready, Scanning..., Saving..., Completed, Cancelled, Failed)."""
+        msg = f"{state} — {details}" if details else state
+
+        state_styles = {
+            "Ready": ("#22c55e", msg),
+            "Scanning...": ("#3b82f6", msg),
+            "Saving...": ("#06b6d4", msg),
+            "Completed": ("#22c55e", msg),
+            "Cancelled": ("#f59e0b", msg),
+            "Failed": ("#ef4444", msg),
+        }
+
+        color, text = state_styles.get(state, ("#3b82f6", msg))
+        self._status_dot.setStyleSheet(f"color: {color}; font-size: 11px;")
+        self._status_text.setText(text)
+        self._status_text.setStyleSheet(f"color: {color}; font-size: 11px; font-weight: 600;")
 
     def set_message(self, text: str, timeout_ms: int = 5_000) -> None:
-        """Display *text* in the status bar, reverting after *timeout_ms*."""
+        """Display temporary *text* message, reverting to Ready after *timeout_ms*."""
         self._status_text.setText(text)
         self._status_text.setStyleSheet("color: #22c55e; font-size: 11px; font-weight: 600;")
-        QTimer.singleShot(timeout_ms, self._reset_status)
-
-    def _reset_status(self) -> None:
-        """Restore the default 'Ready' status."""
-        self._status_text.setText("Ready")
-        self._status_text.setStyleSheet("")
-        self._status_text.setObjectName("StatusBarReady")
-        self._status_text.style().unpolish(self._status_text)
-        self._status_text.style().polish(self._status_text)
+        QTimer.singleShot(timeout_ms, lambda: self.set_status_state("Ready"))
