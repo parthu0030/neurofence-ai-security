@@ -1,7 +1,7 @@
-"""Application entry point for NeuroFence AI Security — Day 2.
+"""Application entry point for NeuroFence AI Security — Version 1.0.
 
 Initialises the PyQt6 application, applies the Fusion dark palette,
-and launches the professional dashboard window.
+configures structured logging, and launches the production dashboard.
 
 Run:
     python app.py
@@ -9,6 +9,7 @@ Run:
 
 from __future__ import annotations
 
+import logging
 import sys
 
 from config.settings import AppConfig
@@ -43,6 +44,12 @@ def _configure_application(app) -> None:
 
 def main() -> int:
     """Run the NeuroFence desktop application."""
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
 
     from PyQt6.QtWidgets import QApplication, QMainWindow
 

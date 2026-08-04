@@ -1,10 +1,11 @@
 """Dashboard card widgets for NeuroFence.
 
-Contains four reusable card components:
-- StatCard          — single metric (icon + value + label)
-- QuickScanCard     — model upload / drag-drop area
-- RecentActivityCard — placeholder activity table
-- InfoPanelCard     — right-side project & system information
+Contains reusable card components:
+- StatCard           — single metric (icon + value + label)
+- QuickScanCard      — model upload / drag-drop area
+- RecentActivityCard — recent scan activity table (live from SQLite)
+- ScanHighlightsCard — latest/best/worst scan highlights with Quick Compare
+- InfoPanelCard      — right-side project & system information
 """
 
 from __future__ import annotations
@@ -283,14 +284,8 @@ class QuickScanCard(QFrame):
 #  Recent Activity Card
 # ═══════════════════════════════════════════════════════════════════════════
 
-# Placeholder data for the activity table.
-_PLACEHOLDER_ROWS: list[tuple[str, str, str, str]] = [
-    ("Jul 18, 02:14 PM", "tinyllama-1.1b.safetensors", "✅ Clean", "Low"),
-    ("Jul 17, 11:45 AM", "phi-2-merged.bin", "⚠️ Suspicious", "Medium"),
-    ("Jul 16, 09:30 AM", "gemma-2b.pt", "✅ Clean", "Low"),
-    ("Jul 15, 04:20 PM", "llama-7b-q4.bin", "❌ Threat", "Critical"),
-    ("Jul 14, 10:05 AM", "custom-lora.safetensors", "✅ Clean", "Low"),
-]
+
+
 
 
 class RecentActivityCard(QFrame):
@@ -341,14 +336,13 @@ class RecentActivityCard(QFrame):
         scans = service.get_all_scans()[:5]  # Top 5 recent scans
 
         if not scans:
-            # Fallback to placeholder rows if DB has no scans yet
-            rows_data = _PLACEHOLDER_ROWS
-            self._table.setRowCount(len(rows_data))
-            for r_idx, (t, m, s, r) in enumerate(rows_data):
-                for c_idx, val in enumerate((t, m, s, r)):
-                    item = QTableWidgetItem(val)
-                    item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
-                    self._table.setItem(r_idx, c_idx, item)
+            # Show clean empty state — no fake data
+            self._table.setRowCount(1)
+            item = QTableWidgetItem("No scans yet — upload a model to begin")
+            item.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            item.setForeground(QColor(_T.text_muted))
+            self._table.setItem(0, 0, item)
+            self._table.setSpan(0, 0, 1, 4)
             return
 
         self._table.setRowCount(len(scans))

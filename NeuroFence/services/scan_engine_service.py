@@ -156,7 +156,7 @@ class ScanEngineService:
             meta_filename = target_path.name if target_path else "In-Memory Model"
             if target_path and target_path.exists():
                 meta = extract_metadata(target_path)
-                _log(f"Extracted metadata: {meta.size_formatted}, extension: {meta.extension}")
+                _log(f"Extracted metadata: {meta.size_display}, extension: {meta.extension}")
             else:
                 _log("Metadata extracted from loaded model structure.")
 

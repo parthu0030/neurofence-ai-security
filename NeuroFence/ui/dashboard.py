@@ -216,33 +216,6 @@ class DashboardWindow(QWidget):
                 self.width() - 440, 20, 420, self.height() - 40
             )
 
-    # ── Placeholder page builder ───────────────────────────────────
-
-    def _build_placeholder_page(self, title: str) -> QWidget:
-        """Build a 'Coming Soon' placeholder page for unmapped sidebar items."""
-        page = QWidget()
-        page.setStyleSheet(f"background-color: {_T.bg_dark};")
-        layout = QVBoxLayout(page)
-        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        icon = QLabel("🚧")
-        icon.setStyleSheet("font-size: 48px;")
-        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(icon)
-
-        lbl = QLabel(f"{title} — Coming Soon")
-        lbl.setStyleSheet(
-            f"color: {_T.text_primary}; font-size: 22px; font-weight: 700;"
-        )
-        lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(lbl)
-
-        sub = QLabel("This feature is under development.")
-        sub.setStyleSheet(f"color: {_T.text_muted}; font-size: 14px;")
-        sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(sub)
-
-        return page
 
     # ── Content area (dashboard overview) ──────────────────────────
 

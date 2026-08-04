@@ -216,7 +216,7 @@ class ScanCompletionDialog(QDialog):
                 else:
                     subprocess.run(["xdg-open", self._report_path], check=False)
             except Exception:
-                pass
+                log.warning("Failed to open report file: %s", self._report_path, exc_info=True)
         self.accept()
 
     def _on_open_history(self) -> None:

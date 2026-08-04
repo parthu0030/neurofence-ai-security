@@ -1,7 +1,7 @@
 """Top header bar widget for NeuroFence.
 
 Displays the application title, version, live status indicator,
-current date-time, and a search bar (UI-only, no functionality).
+and current date-time.
 """
 
 from __future__ import annotations
@@ -13,7 +13,6 @@ from PyQt6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QSizePolicy,
     QSpacerItem,
     QWidget,
@@ -24,7 +23,7 @@ from ui.styles import HEADER_STYLESHEET
 
 
 class HeaderWidget(QFrame):
-    """Sticky top header with branding, status, datetime, and search."""
+    """Sticky top header with branding, status, and live datetime."""
 
     HEADER_HEIGHT = 56
 
@@ -74,14 +73,6 @@ class HeaderWidget(QFrame):
             QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         )
 
-        # ── Search bar ──
-        search = QLineEdit()
-        search.setObjectName("SearchBar")
-        search.setPlaceholderText("🔍  Search models, scans, reports…")
-        search.setFixedWidth(280)
-        layout.addWidget(search)
-
-        layout.addSpacing(16)
 
         # ── Date & time ──
         self._datetime_label = QLabel()

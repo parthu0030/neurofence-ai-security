@@ -689,6 +689,7 @@ class PromptPanel(QWidget):
         try:
             records = self._db.get_prompt_history(limit=50)
         except Exception:
+            log.warning("Failed to refresh prompt history from database.", exc_info=True)
             records = []
 
         self._history_table.setRowCount(len(records))

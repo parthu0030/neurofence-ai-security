@@ -269,6 +269,7 @@ class ModelInspectionService:
         try:
             parameter_count = model.num_parameters()
         except Exception:
+            log.debug("model.num_parameters() unavailable; falling back to manual count.")
             parameter_count = sum(p.numel() for p in model.parameters())
 
         # Data type
