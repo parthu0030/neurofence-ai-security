@@ -54,18 +54,41 @@ class ModelUploadService:
     # ── Public API ───────────────────────────────────────────────────
 
     def process_upload(self, parent: QWidget | None = None) -> ModelRecord | None:
-        """Run the full upload pipeline.
+        """Run the full upload pipeline (shows file dialog first).
 
         Returns a :class:`ModelRecord` on success, or ``None`` if the
-        user cancelled the file dialog.
+        user cancelled the file dialog or an invalid file was chosen.
         """
         filepath = self._open_file_dialog(parent)
         if filepath is None:
             return None
+        return self.process_upload_from_path(filepath, parent)
+
+    def process_upload_from_path(
+        self,
+        filepath: Path,
+        parent: QWidget | None = None,
+    ) -> ModelRecord | None:
+        """Run the full upload pipeline for a *pre-selected* file path.
+
+        This is the shared core used by both the Upload button (after the
+        file dialog resolves) and Drag & Drop (after a drop event resolves
+        to a local file path).  The caller must supply the absolute path;
+        no dialog will be shown.
+
+        Returns a :class:`ModelRecord` on success, or ``None`` if the
+        file type is invalid.
+        """
+        import logging
+        log = logging.getLogger(__name__)
+
+        filepath = Path(filepath)
+        log.info("[ModelUploadService] process_upload_from_path: %s", filepath)
 
         try:
             self._validate_extension(filepath)
-        except InvalidFileTypeError:
+        except InvalidFileTypeError as exc:
+            log.warning("[ModelUploadService] Invalid file type rejected: %s (%s)", filepath.name, exc)
             self._show_error_dialog(filepath, parent)
             return None
 
@@ -86,6 +109,13 @@ class ModelUploadService:
         )
 
         self._db.insert_model(record)
+
+        # ── Fetch the actual row id after the UPSERT ─────────────────
+        db_record = self._db.get_model_by_filename(record.filename)
+        if db_record is not None:
+            record.id = db_record.id
+
+        log.info("[ModelUploadService] Record saved: id=%s, filename=%s", record.id, record.filename)
         return record
 
     # ── Private helpers ──────────────────────────────────────────────

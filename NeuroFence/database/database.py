@@ -255,6 +255,40 @@ class DatabaseManager:
             uploaded_at=row["uploaded_at"],
         )
 
+    def get_model_by_filename(self, filename: str) -> "ModelRecord | None":
+        """Return a model record by filename, or ``None`` if not found.
+
+        Used after ``insert_model()`` (which uses ON CONFLICT/UPSERT) to
+        retrieve the actual auto-incremented ``id`` of the row that was
+        inserted or updated.
+        """
+        with self._connect() as conn:
+            row = conn.execute(
+                """
+                SELECT id, filename, filepath, extension, size, sha256,
+                       created_at, modified_at, uploaded_at
+                FROM   uploaded_models
+                WHERE  filename = ?
+                LIMIT  1;
+                """,
+                (filename,),
+            ).fetchone()
+
+        if row is None:
+            return None
+
+        return ModelRecord(
+            id=row["id"],
+            filename=row["filename"],
+            filepath=row["filepath"],
+            extension=row["extension"],
+            size=row["size"],
+            sha256=row["sha256"],
+            created_at=row["created_at"],
+            modified_at=row["modified_at"],
+            uploaded_at=row["uploaded_at"],
+        )
+
     # ── Inspection operations ────────────────────────────────────────
 
     def insert_inspection(self, record: ModelInspectionRecord) -> None:

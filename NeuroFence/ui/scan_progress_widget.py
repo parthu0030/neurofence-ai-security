@@ -133,17 +133,17 @@ class ScanProgressWidget(QWidget):
     @pyqtSlot(object)
     def update_progress(self, state: ProgressState) -> None:
         """Update progress bar percentage, stage description, and time readouts."""
-        self.progress_bar.setValue(state.progress_pct)
+        self.progress_bar.setValue(state.percentage_complete)
         self.lbl_stage.setText(f"Current Stage: {state.stage_name}")
 
         el_str = ProgressTracker.format_time(state.elapsed_seconds)
         self.lbl_elapsed.setText(f"⏱️ Elapsed: {el_str}")
 
-        if state.estimated_remaining_seconds > 0 and state.progress_pct < 100:
+        if state.estimated_remaining_seconds > 0 and state.percentage_complete < 100:
             rem_str = ProgressTracker.format_time(state.estimated_remaining_seconds)
             self.lbl_remaining.setText(f"⏳ Est. Remaining: {rem_str}")
         else:
-            self.lbl_remaining.setText("⏳ Est. Remaining: 00:00" if state.progress_pct >= 100 else "⏳ Remaining: --:--")
+            self.lbl_remaining.setText("⏳ Est. Remaining: 00:00" if state.percentage_complete >= 100 else "⏳ Remaining: --:--")
 
         if state.is_cancelled:
             self.lbl_stage.setText("Current Stage: Scan Cancelled")

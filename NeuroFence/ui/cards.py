@@ -10,7 +10,10 @@ Contains reusable card components:
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
+import logging
+
+from PyQt6.QtCore import Qt, QMimeData, pyqtSignal
+from PyQt6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDragMoveEvent, QDropEvent
 from PyQt6.QtWidgets import (
     QFrame,
     QGridLayout,
@@ -38,6 +41,180 @@ from ui.styles import (
 )
 
 _T = ThemeColors()
+_log = logging.getLogger(__name__)
+
+# Allowed model file extensions (kept in sync with ModelUploadService)
+_ALLOWED_DROP_EXTENSIONS: frozenset[str] = frozenset({".safetensors", ".bin", ".pt"})
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  Drag-and-Drop Zone Widget
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class _DropZone(QFrame):
+    """Drag-and-drop target that accepts AI model files.
+
+    Emits :attr:`file_dropped` with the absolute local file path whenever
+    a valid model file (*.safetensors, *.bin, *.pt) is dropped.
+
+    Visual feedback:
+      - Default:  dashed border, muted icon + label.
+      - Dragging over (valid):  accent glow border, highlight background.
+      - Dragging over (invalid): danger border, warning label.
+
+    All drag events are logged at DEBUG level for easy debugging.
+    """
+
+    file_dropped = pyqtSignal(str)  # Absolute local path of the dropped file
+
+    # ── Stylesheet constants ─────────────────────────────────────────
+    _STYLE_DEFAULT = (
+        f"QFrame#DropZone {{"
+        f"  border: 2px dashed {_T.border};"
+        f"  border-radius: 10px;"
+        f"  background-color: transparent;"
+        f"}}"
+    )
+    _STYLE_HOVER_OK = (
+        f"QFrame#DropZone {{"
+        f"  border: 2px dashed {_T.accent};"
+        f"  border-radius: 10px;"
+        f"  background-color: rgba(59,130,246,0.10);"
+        f"}}"
+    )
+    _STYLE_HOVER_BAD = (
+        f"QFrame#DropZone {{"
+        f"  border: 2px dashed {_T.danger};"
+        f"  border-radius: 10px;"
+        f"  background-color: rgba(239,68,68,0.08);"
+        f"}}"
+    )
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("DropZone")
+        self.setMinimumHeight(90)
+        self.setAcceptDrops(True)  # CRITICAL: must be True for drag events to fire
+        self.setStyleSheet(self._STYLE_DEFAULT)
+
+        layout = QVBoxLayout(self)
+        layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.setSpacing(4)
+
+        self._icon = QLabel("📂")
+        self._icon.setStyleSheet("font-size: 28px; background: transparent;")
+        self._icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self._icon)
+
+        self._label = QLabel("Drag & Drop Model File Here")
+        self._label.setObjectName("DropZoneText")
+        self._label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self._label)
+
+    # ── Drag event overrides ─────────────────────────────────────────
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:  # type: ignore[override]
+        """Accept the drag if it contains at least one valid model file URL."""
+        _log.debug("[DropZone] dragEnterEvent — formats: %s", event.mimeData().formats())
+
+        path = self._extract_first_path(event.mimeData())
+        if path is not None and path.suffix.lower() in _ALLOWED_DROP_EXTENSIONS:
+            _log.info("[DropZone] Drag accepted: %s", path)
+            event.acceptProposedAction()
+            self._set_hover_state(valid=True)
+        else:
+            _log.info("[DropZone] Drag rejected (unsupported type): %s", path)
+            event.acceptProposedAction()  # Accept so we can show the bad-hover style
+            self._set_hover_state(valid=False)
+
+    def dragMoveEvent(self, event: QDragMoveEvent) -> None:  # type: ignore[override]
+        """Keep accepting the drag while the cursor moves over the zone."""
+        _log.debug("[DropZone] dragMoveEvent")
+        path = self._extract_first_path(event.mimeData())
+        if path is not None and path.suffix.lower() in _ALLOWED_DROP_EXTENSIONS:
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event: QDragLeaveEvent) -> None:  # type: ignore[override]
+        """Restore default appearance when the drag leaves."""
+        _log.debug("[DropZone] dragLeaveEvent")
+        self._reset_style()
+        event.accept()
+
+    def dropEvent(self, event: QDropEvent) -> None:  # type: ignore[override]
+        """Process the drop: validate extension then emit file_dropped."""
+        _log.debug("[DropZone] dropEvent")
+        self._reset_style()
+
+        path = self._extract_first_path(event.mimeData())
+        if path is None:
+            _log.warning("[DropZone] dropEvent: could not extract file path from MIME data")
+            event.ignore()
+            return
+
+        _log.info("[DropZone] File dropped: %s (suffix=%s)", path, path.suffix)
+
+        ext = path.suffix.lower()
+        if ext not in _ALLOWED_DROP_EXTENSIONS:
+            _log.warning("[DropZone] Invalid extension dropped: %s", ext)
+            self._show_invalid_type_error(path)
+            event.ignore()
+            return
+
+        event.acceptProposedAction()
+        _log.info("[DropZone] Emitting file_dropped: %s", path)
+        self.file_dropped.emit(str(path))
+
+    # ── Private helpers ──────────────────────────────────────────────
+
+    @staticmethod
+    def _extract_first_path(mime: QMimeData):
+        """Return the first local-file Path from MIME data, or None."""
+        from pathlib import Path
+        if mime.hasUrls():
+            for url in mime.urls():
+                _log.debug("[DropZone] URL in mime: %s (isLocalFile=%s)", url.toString(), url.isLocalFile())
+                if url.isLocalFile():
+                    return Path(url.toLocalFile())
+        return None
+
+    def _set_hover_state(self, *, valid: bool) -> None:
+        """Apply visual highlight depending on whether the drag is valid."""
+        if valid:
+            self.setStyleSheet(self._STYLE_HOVER_OK)
+            self._icon.setText("⬇️")
+            self._label.setText("Release to upload model")
+        else:
+            self.setStyleSheet(self._STYLE_HOVER_BAD)
+            self._icon.setText("⛔")
+            self._label.setText("Unsupported file type")
+
+    def _reset_style(self) -> None:
+        """Restore the default (no drag) appearance."""
+        self.setStyleSheet(self._STYLE_DEFAULT)
+        self._icon.setText("📂")
+        self._label.setText("Drag & Drop Model File Here")
+
+    def _show_invalid_type_error(self, path) -> None:
+        """Show a friendly error dialog for unsupported extensions."""
+        from pathlib import Path
+        path = Path(path)
+        msg = QMessageBox(self)
+        msg.setIcon(QMessageBox.Icon.Critical)
+        msg.setWindowTitle("Invalid File Type")
+        msg.setText(f'Cannot upload "{path.name}"')
+        msg.setInformativeText(
+            f'The extension "{path.suffix.lower()}" is not supported.\n\n'
+            f"NeuroFence only accepts:\n\n"
+            f"    •  .safetensors\n"
+            f"    •  .bin\n"
+            f"    •  .pt\n\n"
+            f"Please drag a valid model file."
+        )
+        msg.setStandardButtons(QMessageBox.StandardButton.Ok)
+        msg.exec()
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -103,6 +280,9 @@ class QuickScanCard(QFrame):
 
     # Emitted when the upload button is clicked.
     upload_requested = pyqtSignal()
+    # Emitted when a valid model file is dropped onto the drop zone.
+    # Carries the absolute local file path as a str.
+    file_dropped = pyqtSignal(str)
     # Emitted when the scan button is clicked (after a model is uploaded).
     scan_requested = pyqtSignal()
 
@@ -128,24 +308,10 @@ class QuickScanCard(QFrame):
         self.upload_btn.clicked.connect(self.upload_requested.emit)
         layout.addWidget(self.upload_btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
-        # Drag & Drop zone
-        drop_zone = QFrame()
-        drop_zone.setObjectName("DropZone")
-        drop_zone.setMinimumHeight(90)
-        drop_layout = QVBoxLayout(drop_zone)
-        drop_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        drop_icon = QLabel("📂")
-        drop_icon.setStyleSheet("font-size: 28px;")
-        drop_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        drop_layout.addWidget(drop_icon)
-
-        drop_text = QLabel("Drag & Drop Model File Here")
-        drop_text.setObjectName("DropZoneText")
-        drop_text.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        drop_layout.addWidget(drop_text)
-
-        layout.addWidget(drop_zone)
+        # Drag & Drop zone — fully functional, event-driven widget
+        self._drop_zone = _DropZone()
+        self._drop_zone.file_dropped.connect(self.file_dropped.emit)  # re-emit upward
+        layout.addWidget(self._drop_zone)
 
         # Supported formats row
         fmt_label = QLabel("Supported Formats:")
@@ -610,6 +776,10 @@ class InfoPanelCard(QFrame):
 
     def update_inspection_info(self, result) -> None:
         """Populate the MODEL INSPECTION section from a ModelInspectionResult."""
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.info("[ModelInfoCard] Updating MODEL INSPECTION labels with result: %s", result)
+
         yes_style = f"color: {_T.success}; font-size: 11px; font-weight: 600;"
         no_style = f"color: {_T.danger}; font-size: 11px; font-weight: 600;"
 
@@ -655,6 +825,8 @@ class InfoPanelCard(QFrame):
         self._gpu_status_label.setText(result.device)
         if result.device in ("CUDA", "MPS"):
             self._gpu_status_label.setStyleSheet(f"color: {_T.success}; font-size: 12px; font-weight: 500;")
+
+        logger.info("[ModelInfoCard] Successfully updated all Model Inspection QLabels.")
 
     @staticmethod
     def _humanize_params(count: int) -> str:

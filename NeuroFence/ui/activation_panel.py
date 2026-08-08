@@ -50,9 +50,49 @@ class ActivationPanel(QWidget):
         super().__init__(parent)
         self.setObjectName("ActivationPanelContainer")
         self.setStyleSheet(ACTIVATION_PANEL_STYLESHEET)
+        self._tracker = None  # Set via set_tracker() after model load
         self._build_ui()
 
     # ── Public API ───────────────────────────────────────────────────
+
+    def set_tracker(self, tracker) -> None:
+        """Store a reference to the active ActivationTrackerService.
+
+        Called by DashboardWindow after hooks are registered on a model.
+        The tracker reference is kept so future calls to
+        ``update_activations()`` can pull live data from it if needed.
+
+        Args:
+            tracker: An :class:`ActivationTrackerService` instance with
+                     hooks registered on the loaded model.
+        """
+        self._tracker = tracker
+        log.info("[ActivationPanel] Tracker set with %d layer hooks.", getattr(tracker, "layer_count", 0))
+
+        # Update the Hooks Registered label immediately so the user sees
+        # that hooks are active even before any prompt has been run.
+        if tracker is not None:
+            hooks_lbl = self._stat_labels.get("Hooks Registered")
+            if hooks_lbl is not None:
+                hooks_lbl.setText(f"✔ {getattr(tracker, 'layer_count', 0)} Layers")
+                hooks_lbl.setObjectName("ActivationStatusSuccess")
+                self._restyle(hooks_lbl)
+
+    def update_activations(self, summary, response_text: str = "") -> None:
+        """Handle activation data after a prompt execution.
+
+        This method is called by ``DashboardWindow._on_prompt_executed()``
+        with the summary produced by :meth:`ActivationTrackerService.process_activations`.
+
+        Args:
+            summary: An :class:`ActivationSummary` or ``None``.
+            response_text: The generated response text (currently unused
+                           in the panel, kept for forward compatibility).
+        """
+        if summary is None:
+            log.warning("[ActivationPanel] update_activations() called with None summary — nothing to display.")
+            return
+        self.update_activation_data(summary)
 
     def update_activation_data(self, summary) -> None:
         """Populate all three cards from an :class:`ActivationSummary`.

@@ -186,7 +186,22 @@ class ScanEngineService:
             else:
                 _log("Using currently loaded model & tokenizer instance.")
 
-            model_id = model_record.id if model_record and model_record.id else 1
+            model_id = model_record.id if model_record and model_record.id else 0
+            if model_id == 0:
+                # id was not populated before this scan (e.g. quick scan
+                # triggered before record id was refreshed).  Attempt to
+                # fetch the real id from the database so FK constraints hold.
+                try:
+                    if model_record and model_record.filename:
+                        db_rec = self._db.get_model_by_filename(model_record.filename)
+                    else:
+                        db_rec = self._db.get_latest_model()
+                    if db_rec and db_rec.id:
+                        model_id = db_rec.id
+                        if model_record:
+                            model_record.id = model_id
+                except Exception as _db_exc:
+                    log.warning("Could not resolve model_id from DB: %s", _db_exc)
 
             # ── Stage 6: Prompt Execution ────────────────────────────────
             _notify_progress("PROMPT", "Executing Test Prompts & Intercepting Activations...")

@@ -56,13 +56,14 @@ class ModelLoaderService:
             ModelLoadError: If loading or inspection fails.
         """
         model_path = Path(record.filepath)
-        log.info("Starting model load for: %s", model_path)
+        log.info("[ModelLoaderService] Starting load_and_inspect for record: %s (path: %s)", record.filename, model_path)
 
         # ── Run inspection ────────────────────────────────────────────
         result = self._inspector.inspect(
             model_path,
             progress_callback=progress_callback,
         )
+        log.info("[ModelLoaderService] Model inspection completed successfully for %s", record.filename)
 
         # ── Persist to SQLite ─────────────────────────────────────────
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -82,9 +83,9 @@ class ModelLoaderService:
 
         try:
             self._db.insert_inspection(inspection_record)
-            log.info("Inspection results stored in database.")
+            log.info("[ModelLoaderService] Inspection record stored in SQLite DB (model_id: %s).", inspection_record.model_id)
         except Exception as exc:
-            log.error("Failed to store inspection results: %s", exc)
+            log.error("[ModelLoaderService] Failed to store inspection record in DB: %s", exc)
             # Non-fatal — return the result even if DB write fails
 
         return result

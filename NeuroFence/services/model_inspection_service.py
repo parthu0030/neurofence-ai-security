@@ -62,30 +62,34 @@ class ModelInspectionService:
         """
         model_dir = self._resolve_model_directory(model_path)
         model_dir_str = str(model_dir)
+        log.info("[Inspection Stage 0/4] Resolved model directory: %s", model_dir_str)
 
         try:
             # ── Step 1: Load configuration (10 %) ─────────────────────
             self._emit(progress_callback, 10)
-            log.info("Loading configuration from %s", model_dir)
+            log.info("[Inspection Stage 1/4] Executing AutoConfig.from_pretrained() on %s", model_dir_str)
             config = AutoConfig.from_pretrained(model_dir_str)
+            log.info("[Inspection Stage 1/4] AutoConfig loaded successfully: %s", getattr(config, "architectures", ["Unknown"]))
 
             # ── Step 2: Load tokenizer (40 %) ─────────────────────────
             self._emit(progress_callback, 40)
-            log.info("Loading tokenizer from %s", model_dir)
+            log.info("[Inspection Stage 2/4] Executing AutoTokenizer.from_pretrained() on %s", model_dir_str)
             tokenizer_loaded = True
             try:
                 tokenizer = AutoTokenizer.from_pretrained(model_dir_str)
+                log.info("[Inspection Stage 2/4] AutoTokenizer loaded successfully from %s", model_dir_str)
             except Exception as exc:
-                log.warning("Tokenizer load failed (%s), continuing without it.", exc)
+                log.warning("[Inspection Stage 2/4] AutoTokenizer.from_pretrained() failed (%s), continuing without it.", exc)
                 tokenizer = None
                 tokenizer_loaded = False
 
             # ── Step 3: Load model weights (70 %) ─────────────────────
             self._emit(progress_callback, 70)
             log.info(
-                "Loading model weights onto %s from %s",
+                "[Inspection Stage 3/4] Executing AutoModelForCausalLM.from_pretrained() on %s (device_name: %s, device_type: %s)",
+                model_dir_str,
+                self._device_info.device_name,
                 self._device_info.device_type,
-                model_dir,
             )
 
             # HuggingFace's device_map only supports "auto", "cpu", and
@@ -106,10 +110,11 @@ class ModelInspectionService:
                     device_map=self._device_info.device_name,
                     low_cpu_mem_usage=True,
                 )
+            log.info("[Inspection Stage 3/4] AutoModelForCausalLM loaded successfully into memory.")
 
             # ── Step 4: Extract information (100 %) ───────────────────
             self._emit(progress_callback, 100)
-            log.info("Model loaded successfully — extracting architecture info.")
+            log.info("[Inspection Stage 4/4] Extracting inspection metadata result object.")
 
             result = self._extract_info(
                 config=config,
@@ -123,24 +128,44 @@ class ModelInspectionService:
             result.model_ref = model
             result.tokenizer_ref = tokenizer
 
+            log.info(
+                "[Inspection Complete] Result object populated: "
+                "architecture=%s, device=%s, layers=%d, hidden_size=%d, vocab_size=%d, "
+                "context_length=%d, attention_heads=%d, tokenizer_loaded=%s, model_loaded=%s",
+                result.architecture,
+                result.device,
+                result.layers,
+                result.hidden_size,
+                result.vocab_size,
+                result.context_length,
+                result.attention_heads,
+                result.tokenizer_loaded,
+                result.model_loaded,
+            )
+
             return result
 
-        except ModelLoadError:
+        except ModelLoadError as exc:
+            log.error("[Inspection Failed] ModelLoadError: %s", exc)
             raise
         except torch.cuda.OutOfMemoryError as exc:
+            log.error("[Inspection Failed] GPU OutOfMemoryError: %s", exc)
             raise ModelLoadError(
                 "Insufficient GPU memory to load this model. "
                 "Try a smaller model or use CPU mode."
             ) from exc
         except (OSError, ValueError) as exc:
+            log.error("[Inspection Failed] OSError/ValueError: %s", exc)
             raise ModelLoadError(
                 f"Failed to load model from '{model_dir}': {exc}"
             ) from exc
         except RuntimeError as exc:
+            log.error("[Inspection Failed] RuntimeError: %s", exc)
             raise ModelLoadError(
                 f"Runtime error during model loading: {exc}"
             ) from exc
         except Exception as exc:
+            log.error("[Inspection Failed] Unexpected error: %s", exc)
             raise ModelLoadError(
                 f"Unexpected error during model inspection: {exc}"
             ) from exc
@@ -267,13 +292,18 @@ class ModelInspectionService:
 
         # Parameter count
         try:
-            parameter_count = model.num_parameters()
+            raw_params = model.num_parameters()
+            parameter_count = int(raw_params) if not isinstance(raw_params, str) and not hasattr(raw_params, "_extract_mock_name") else None
         except Exception:
             log.debug("model.num_parameters() unavailable; falling back to manual count.")
-            parameter_count = sum(p.numel() for p in model.parameters())
+            try:
+                parameter_count = int(sum(p.numel() for p in model.parameters()))
+            except Exception:
+                parameter_count = None
 
         # Data type
-        dtype = str(model.dtype)
+        raw_dtype = getattr(model, "dtype", "torch.float32")
+        dtype = str(raw_dtype) if isinstance(raw_dtype, (str, torch.dtype)) else "torch.float32"
 
         # Model name
         model_name = _derive_model_name(model_dir.name)

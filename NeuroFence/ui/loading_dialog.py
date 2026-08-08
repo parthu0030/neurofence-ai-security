@@ -44,6 +44,7 @@ class _ModelLoaderWorker(QThread):
 
     def run(self) -> None:
         try:
+            log.info("[_ModelLoaderWorker] Starting background worker run() for model record: %s", self._record.filename)
             from services.model_loader_service import ModelLoaderService
 
             service = ModelLoaderService()
@@ -51,9 +52,10 @@ class _ModelLoaderWorker(QThread):
                 self._record,
                 progress_callback=self._on_progress,
             )
+            log.info("[_ModelLoaderWorker] Finished load_and_inspect(), emitting finished signal.")
             self.finished.emit(result)
         except Exception as exc:
-            log.exception("Model loading failed.")
+            log.exception("[_ModelLoaderWorker] Model loading/inspection failed.")
             self.error.emit(str(exc))
 
     def _on_progress(self, value: int) -> None:
@@ -235,6 +237,7 @@ class LoadingDialog(QDialog):
             self._step_label.setText(step_text)
 
     def _on_finished(self, result: ModelInspectionResult) -> None:
+        log.info("[LoadingDialog] Model inspection finished successfully, updating UI dialog and emitting model_loaded signal.")
         self._progress_bar.setValue(100)
         self._percent_label.setText("100%")
         self._step_label.hide()

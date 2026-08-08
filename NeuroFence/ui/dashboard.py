@@ -275,6 +275,7 @@ class DashboardWindow(QWidget):
     def _connect_signals(self) -> None:
         """Wire child-widget signals to the upload and scan handlers."""
         self.quick_scan.upload_requested.connect(self._handle_upload)
+        self.quick_scan.file_dropped.connect(self._handle_drop)  # Drag & Drop path
         self.quick_scan.scan_requested.connect(self._handle_scan)
         self.sidebar.page_changed.connect(self._on_page_changed)
 
@@ -366,7 +367,7 @@ class DashboardWindow(QWidget):
     # ── Upload handler ─────────────────────────────────────────────
 
     def _handle_upload(self) -> None:
-        """Orchestrate the model upload pipeline and update the UI."""
+        """Orchestrate the model upload pipeline (Upload button path — shows file dialog)."""
         from services.model_upload_service import ModelUploadService
 
         service = ModelUploadService()
@@ -376,6 +377,34 @@ class DashboardWindow(QWidget):
             # User cancelled the dialog or file was invalid
             return
 
+        self._post_upload_pipeline(record)
+
+    def _handle_drop(self, path_str: str) -> None:
+        """Orchestrate the model upload pipeline (Drag & Drop path — no file dialog)."""
+        import logging as _logging
+        from pathlib import Path
+        from services.model_upload_service import ModelUploadService
+
+        _logging.getLogger(__name__).info(
+            "[Dashboard] _handle_drop received path: %s", path_str
+        )
+
+        service = ModelUploadService()
+        record = service.process_upload_from_path(Path(path_str), parent=self)
+
+        if record is None:
+            # Invalid extension — error dialog already shown by the service
+            return
+
+        self._post_upload_pipeline(record)
+
+    def _post_upload_pipeline(self, record) -> None:
+        """Common UI update steps after any successful model upload.
+
+        Called by both :meth:`_handle_upload` (button) and
+        :meth:`_handle_drop` (drag-and-drop) to guarantee a single
+        consistent upload pipeline.
+        """
         # Stash the latest record for the scan handler
         self._latest_record = record
 
@@ -389,6 +418,15 @@ class DashboardWindow(QWidget):
         # Status bar update & Trigger Toast Notification
         self.status_bar.set_status_state("Ready", f"Model '{record.filename}' uploaded")
         self._notifier.notify_model_uploaded(record.filename)
+
+        # Trigger model loading & inspection dialog
+        log.info("[Dashboard] Launching LoadingDialog for model record: %s", record.filename)
+        from ui.loading_dialog import LoadingDialog
+
+        dialog = LoadingDialog(record=record, parent=self)
+        dialog.model_loaded.connect(self._on_model_loaded)
+        dialog.exec()
+        log.info("[Dashboard] LoadingDialog closed after processing %s", record.filename)
 
     # ── Scan handler ───────────────────────────────────────────────
 
@@ -453,12 +491,15 @@ class DashboardWindow(QWidget):
 
     def _on_model_loaded(self, result) -> None:
         """Handle a successful model load — update all UI panels."""
+        log.info("[Dashboard] _on_model_loaded received ModelInspectionResult: arch=%s, layers=%s, device=%s",
+                 result.architecture, result.layers, result.device)
         self._loaded_model = result.model_ref
         self._loaded_tokenizer = result.tokenizer_ref
         self._latest_inspection_result = result
 
         # Update the inspection section in the info panel
         self.info_panel.update_inspection_info(result)
+        log.info("[Dashboard] Updated info_panel with inspection result.")
 
         # Update the quick scan card
         self.quick_scan.show_model_loaded()
