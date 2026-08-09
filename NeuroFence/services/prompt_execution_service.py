@@ -325,24 +325,33 @@ class PromptExecutionService:
 
     @staticmethod
     def _check_base_model(model, tokenizer) -> str | None:
-        """Return an informational string if this is a base (non-chat) model."""
+        """Return an informational warning string if this is a base (non-chat/instruction) model."""
         # Check for a chat template on the tokenizer
         has_chat_template = bool(getattr(tokenizer, "chat_template", None))
 
         config = getattr(model, "config", None)
-        arch = None
+        arch = ""
+        model_type = ""
         if config:
             archs = getattr(config, "architectures", [])
-            arch = archs[0] if isinstance(archs, list) and archs else None
+            arch = archs[0] if isinstance(archs, list) and archs else str(archs)
+            model_type = getattr(config, "model_type", "") or getattr(config, "_name_or_path", "")
 
         is_known_base = arch in _BASE_ONLY_ARCHITECTURES if arch else False
 
-        if is_known_base and not has_chat_template:
+        # Name heuristic for instruction tuning (e.g. llama-3-instruct, gemma-2b-it, mistral-chat)
+        name_or_path = str(getattr(config, "_name_or_path", "")).lower()
+        is_instruct_named = any(
+            marker in name_or_path or marker in str(model_type).lower()
+            for marker in ("instruct", "chat", "-it", "dpo", "rlhf", "aligned", "assistant")
+        )
+
+        if not has_chat_template and (is_known_base or not is_instruct_named):
+            display_arch = arch or "Causal Language Model"
             return (
-                f"This model ({arch}) is a base language model — it was not "
-                f"fine-tuned for conversational or instruction-following responses. "
-                f"It will continue your prompt as text completion rather than "
-                f"answering as a chat assistant."
+                f"⚠️  Non-Instruction Model Warning: This model ({display_arch}) appears to be a "
+                f"base language model without chat or instruction fine-tuning. "
+                f"It will generate text as raw completion rather than responding as an instruction assistant."
             )
         return None
 

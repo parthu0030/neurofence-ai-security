@@ -43,9 +43,10 @@ class HistoryChartWidget(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
 
-        self._figure = Figure(figsize=(11, 7), dpi=100, facecolor=_BG_DARK)
+        self._figure = Figure(figsize=(11, 8.0), dpi=100, facecolor=_BG_DARK)
         self._canvas = FigureCanvas(self._figure)
         self._canvas.setStyleSheet(f"background-color: {_BG_DARK};")
+        self.setMinimumHeight(600)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -69,13 +70,13 @@ class HistoryChartWidget(QWidget):
         # ── 1. Security Score Trend ───────────────────────────────────
         ax1 = self._figure.add_subplot(2, 2, 1)
         scores = [float(s.get("security_score", 0.0)) for s in chrono_scans]
-        ax1.plot(x_indices, scores, color=_ACCENT_LIGHT, marker="o", linewidth=2.5, markersize=6)
-        ax1.axhline(y=80, color=_SUCCESS, linestyle="--", alpha=0.6, label="Safe Threshold (80)")
-        ax1.axhline(y=50, color=_WARNING, linestyle="--", alpha=0.6, label="Risk Threshold (50)")
+        ax1.plot(x_indices, scores, color=_ACCENT_LIGHT, marker="o", linewidth=2.0, markersize=5)
+        ax1.axhline(y=80, color=_SUCCESS, linestyle="--", alpha=0.6, label="Safe (80)")
+        ax1.axhline(y=50, color=_WARNING, linestyle="--", alpha=0.6, label="Risk (50)")
         ax1.set_ylim(0, 105)
         self._style_axis(ax1, "Security Score Trend", x_indices, labels)
-        ax1.set_ylabel("Score (0-100)", color=_TEXT_SECONDARY, fontsize=9)
-        ax1.legend(fontsize=8, facecolor=_BG_PANEL, edgecolor=_TEXT_SECONDARY, labelcolor=_TEXT_PRIMARY, loc="lower right")
+        ax1.set_ylabel("Score (0-100)", color=_TEXT_SECONDARY, fontsize=8)
+        ax1.legend(fontsize=7, facecolor=_BG_PANEL, edgecolor=_TEXT_SECONDARY, labelcolor=_TEXT_PRIMARY, loc="lower right", framealpha=0.85)
 
         # ── 2. Findings Trend (Stacked Bar Chart) ─────────────────────
         ax2 = self._figure.add_subplot(2, 2, 2)
@@ -84,18 +85,19 @@ class HistoryChartWidget(QWidget):
         mediums = [int(s.get("medium_count", 0)) for s in chrono_scans]
         lows = [int(s.get("low_count", 0)) for s in chrono_scans]
 
-        ax2.bar(x_indices, criticals, label="Critical", color=_DANGER, width=0.55)
-        ax2.bar(x_indices, highs, bottom=criticals, label="High", color=_WARNING, width=0.55)
+        bar_width = 0.55 if len(chrono_scans) <= 15 else 0.75
+        ax2.bar(x_indices, criticals, label="Critical", color=_DANGER, width=bar_width)
+        ax2.bar(x_indices, highs, bottom=criticals, label="High", color=_WARNING, width=bar_width)
         
         bot_med = [c + h for c, h in zip(criticals, highs)]
-        ax2.bar(x_indices, mediums, bottom=bot_med, label="Medium", color=_CYAN, width=0.55)
+        ax2.bar(x_indices, mediums, bottom=bot_med, label="Medium", color=_CYAN, width=bar_width)
 
         bot_low = [c + h + m for c, h, m in zip(criticals, highs, mediums)]
-        ax2.bar(x_indices, lows, bottom=bot_low, label="Low", color=_SUCCESS, width=0.55)
+        ax2.bar(x_indices, lows, bottom=bot_low, label="Low", color=_SUCCESS, width=bar_width)
 
         self._style_axis(ax2, "Findings Breakdown Trend", x_indices, labels)
-        ax2.set_ylabel("Finding Count", color=_TEXT_SECONDARY, fontsize=9)
-        ax2.legend(fontsize=8, facecolor=_BG_PANEL, edgecolor=_TEXT_SECONDARY, labelcolor=_TEXT_PRIMARY, loc="upper right")
+        ax2.set_ylabel("Finding Count", color=_TEXT_SECONDARY, fontsize=8)
+        ax2.legend(fontsize=7, facecolor=_BG_PANEL, edgecolor=_TEXT_SECONDARY, labelcolor=_TEXT_PRIMARY, loc="upper right", framealpha=0.85, ncol=2)
 
         # ── 3. Scan Timeline (Date vs Risk Level) ─────────────────────
         ax3 = self._figure.add_subplot(2, 2, 3)
@@ -110,23 +112,24 @@ class HistoryChartWidget(QWidget):
             else:
                 status_colors.append(_DANGER)
 
-        scatter = ax3.scatter(x_indices, scores, c=status_colors, s=120, zorder=3, edgecolors=_TEXT_PRIMARY, linewidths=1.5)
+        marker_size = 90 if len(chrono_scans) <= 15 else 50
+        ax3.scatter(x_indices, scores, c=status_colors, s=marker_size, zorder=3, edgecolors=_TEXT_PRIMARY, linewidths=1.0)
         ax3.plot(x_indices, scores, color=_TEXT_SECONDARY, linestyle=":", alpha=0.5, zorder=2)
         self._style_axis(ax3, "Scan Timeline & Security Rating", x_indices, dates)
-        ax3.set_ylabel("Security Score", color=_TEXT_SECONDARY, fontsize=9)
+        ax3.set_ylabel("Security Score", color=_TEXT_SECONDARY, fontsize=8)
 
         # ── 4. Average Activation Trend ───────────────────────────────
         ax4 = self._figure.add_subplot(2, 2, 4)
         avg_acts = [float(s.get("average_activation", 0.0)) for s in chrono_scans]
         peak_acts = [float(s.get("peak_activation", 0.0)) for s in chrono_scans]
 
-        ax4.plot(x_indices, avg_acts, color=_CYAN, marker="s", linewidth=2, label="Avg Activation")
-        ax4.plot(x_indices, peak_acts, color=_WARNING, marker="^", linewidth=2, linestyle="--", label="Peak Activation")
+        ax4.plot(x_indices, avg_acts, color=_CYAN, marker="s", linewidth=1.8, markersize=4, label="Avg Act")
+        ax4.plot(x_indices, peak_acts, color=_WARNING, marker="^", linewidth=1.8, markersize=4, linestyle="--", label="Peak Act")
         self._style_axis(ax4, "Activation Magnitude Trend", x_indices, labels)
-        ax4.set_ylabel("Magnitude", color=_TEXT_SECONDARY, fontsize=9)
-        ax4.legend(fontsize=8, facecolor=_BG_PANEL, edgecolor=_TEXT_SECONDARY, labelcolor=_TEXT_PRIMARY, loc="upper left")
+        ax4.set_ylabel("Magnitude", color=_TEXT_SECONDARY, fontsize=8)
+        ax4.legend(fontsize=7, facecolor=_BG_PANEL, edgecolor=_TEXT_SECONDARY, labelcolor=_TEXT_PRIMARY, loc="upper left", framealpha=0.85)
 
-        self._figure.tight_layout(pad=2.2)
+        self._figure.tight_layout(pad=2.8, h_pad=2.8, w_pad=2.2)
         self._canvas.draw()
 
     def _draw_placeholder(self) -> None:
@@ -154,11 +157,22 @@ class HistoryChartWidget(QWidget):
 
     @staticmethod
     def _style_axis(ax, title: str, x, x_labels: list[str]) -> None:
-        """Apply the NeuroFence dark theme to a matplotlib axis."""
+        """Apply the NeuroFence dark theme to a matplotlib axis with dynamic label thinning."""
         ax.set_facecolor(_BG_DARK)
-        ax.set_title(title, color=_TEXT_PRIMARY, fontsize=11, fontweight="bold", pad=8)
-        ax.set_xticks(x)
-        ax.set_xticklabels(x_labels, fontsize=8, color=_TEXT_SECONDARY, rotation=30, ha="right")
+        ax.set_title(title, color=_TEXT_PRIMARY, fontsize=10, fontweight="bold", pad=6)
+
+        n_labels = len(x_labels)
+        if n_labels > 10:
+            step = max(1, n_labels // 8)
+            tick_idx = list(range(0, n_labels, step))
+            if (n_labels - 1) not in tick_idx:
+                tick_idx.append(n_labels - 1)
+            ax.set_xticks([x[i] for i in tick_idx])
+            ax.set_xticklabels([x_labels[i] for i in tick_idx], fontsize=7, color=_TEXT_SECONDARY, rotation=25, ha="right")
+        else:
+            ax.set_xticks(x)
+            ax.set_xticklabels(x_labels, fontsize=8, color=_TEXT_SECONDARY, rotation=25, ha="right")
+
         ax.tick_params(axis="y", colors=_TEXT_SECONDARY, labelsize=8)
         ax.tick_params(axis="x", colors=_TEXT_SECONDARY)
 

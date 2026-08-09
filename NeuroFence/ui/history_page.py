@@ -46,15 +46,23 @@ class ScanHistoryPage(QWidget):
     # Signal emitted when the user requests comparison of two scan IDs.
     compare_requested = pyqtSignal(int, int)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        history_service: ScanHistoryService | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setObjectName("HistoryPanelContainer")
         self.setStyleSheet(HISTORY_STYLESHEET)
 
-        self._history_service = ScanHistoryService()
+        self._history_service = history_service or ScanHistoryService()
         self._raw_scans: list[dict[str, Any]] = []
         self._displayed_scans: list[dict[str, Any]] = []
         self._selected_scan_ids: set[int] = set()
+
+        # Pagination controls
+        self._items_per_page: int = 10
+        self._current_page: int = 1
 
         self._build_ui()
         self.refresh_data()
@@ -191,6 +199,31 @@ class ScanHistoryPage(QWidget):
         header.setSectionResizeMode(8, QHeaderView.ResizeMode.ResizeToContents)
 
         table_layout.addWidget(self.table)
+
+        # Pagination controls row
+        pagi_row = QHBoxLayout()
+        pagi_row.setContentsMargins(4, 8, 4, 4)
+
+        self.prev_page_btn = QPushButton("◀  Previous")
+        self.prev_page_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.prev_page_btn.setStyleSheet(f"background-color: {_T.bg_input}; color: {_T.text_primary}; border: 1px solid {_T.border}; border-radius: 6px; padding: 6px 12px; font-size: 12px;")
+        self.prev_page_btn.clicked.connect(self._prev_page)
+        pagi_row.addWidget(self.prev_page_btn)
+
+        self.page_info_label = QLabel("Page 1 of 1 (0 scans)")
+        self.page_info_label.setStyleSheet(f"color: {_T.text_secondary}; font-size: 12px; font-weight: 500;")
+        pagi_row.addWidget(self.page_info_label)
+
+        pagi_row.addItem(QSpacerItem(0, 0, QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum))
+
+        self.next_page_btn = QPushButton("Next  ▶")
+        self.next_page_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.next_page_btn.setStyleSheet(f"background-color: {_T.bg_input}; color: {_T.text_primary}; border: 1px solid {_T.border}; border-radius: 6px; padding: 6px 12px; font-size: 12px;")
+        self.next_page_btn.clicked.connect(self._next_page)
+        pagi_row.addWidget(self.next_page_btn)
+
+        table_layout.addLayout(pagi_row)
+
         layout.addWidget(table_card)
 
         # ── 4. Graphical Trends Section (Feature 7) ───────────────────
@@ -264,11 +297,37 @@ class ScanHistoryPage(QWidget):
         searched = self._history_service.search_scans(filtered, query)
         self._displayed_scans = self._history_service.sort_scans(searched, sort_by=sort_field, descending=self._descending)
 
+        self._current_page = 1
         self._render_table()
 
+    def _prev_page(self) -> None:
+        if self._current_page > 1:
+            self._current_page -= 1
+            self._render_table()
+
+    def _next_page(self) -> None:
+        total_items = len(self._displayed_scans)
+        total_pages = max(1, (total_items + self._items_per_page - 1) // self._items_per_page)
+        if self._current_page < total_pages:
+            self._current_page += 1
+            self._render_table()
+
     def _render_table(self) -> None:
+        total_items = len(self._displayed_scans)
+        total_pages = max(1, (total_items + self._items_per_page - 1) // self._items_per_page)
+        self._current_page = max(1, min(self._current_page, total_pages))
+
+        start_idx = (self._current_page - 1) * self._items_per_page
+        end_idx = min(start_idx + self._items_per_page, total_items)
+        page_items = self._displayed_scans[start_idx:end_idx]
+
         self.table.setRowCount(0)
-        self.table.setRowCount(len(self._displayed_scans))
+        self.table.setRowCount(len(page_items))
+
+        # Update pagination bar state
+        self.page_info_label.setText(f"Page {self._current_page} of {total_pages} ({total_items} total scans)")
+        self.prev_page_btn.setEnabled(self._current_page > 1)
+        self.next_page_btn.setEnabled(self._current_page < total_pages)
 
         risk_colors = {
             "Clean": _T.success,
@@ -278,7 +337,7 @@ class ScanHistoryPage(QWidget):
             "Critical Risk": _T.danger,
         }
 
-        for row_idx, scan in enumerate(self._displayed_scans):
+        for row_idx, scan in enumerate(page_items):
             scan_id = int(scan.get("id", 0))
 
             # Col 0: Select Checkbox
@@ -296,17 +355,20 @@ class ScanHistoryPage(QWidget):
 
             # Col 1: Scan Date
             d_item = QTableWidgetItem(str(scan.get("scan_date", "—")))
+            d_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             d_item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
             self.table.setItem(row_idx, 1, d_item)
 
             # Col 2: Model Name
             m_item = QTableWidgetItem(str(scan.get("filename", "Unknown")))
+            m_item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             m_item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
             self.table.setItem(row_idx, 2, m_item)
 
             # Col 3: Security Score
             score = float(scan.get("security_score", 0.0))
             score_item = QTableWidgetItem(f"{score:.1f}")
+            score_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             score_item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
             score_item.setForeground(QColor(_T.success if score >= 80 else (_T.warning if score >= 60 else _T.danger)))
             self.table.setItem(row_idx, 3, score_item)
@@ -314,6 +376,7 @@ class ScanHistoryPage(QWidget):
             # Col 4: Overall Status
             status = str(scan.get("overall_status", "Unknown"))
             st_item = QTableWidgetItem(status)
+            st_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             st_item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
             st_item.setForeground(QColor(risk_colors.get(status, _T.text_primary)))
             self.table.setItem(row_idx, 4, st_item)
@@ -321,12 +384,14 @@ class ScanHistoryPage(QWidget):
             # Col 5: Findings Count
             tot_f = int(scan.get("total_findings", 0))
             f_item = QTableWidgetItem(str(tot_f))
+            f_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             f_item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
             self.table.setItem(row_idx, 5, f_item)
 
             # Col 6: Execution Time
             e_time = float(scan.get("execution_time", 0.0))
             t_item = QTableWidgetItem(f"{e_time:.2f}s")
+            t_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             t_item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
             self.table.setItem(row_idx, 6, t_item)
 
@@ -334,6 +399,7 @@ class ScanHistoryPage(QWidget):
             sha = str(scan.get("sha256", "—"))
             sha_disp = sha[:12] + "..." if len(sha) > 12 else sha
             s_item = QTableWidgetItem(sha_disp)
+            s_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             s_item.setToolTip(sha)
             s_item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
             self.table.setItem(row_idx, 7, s_item)
@@ -342,6 +408,7 @@ class ScanHistoryPage(QWidget):
             act_widget = QWidget()
             act_layout = QHBoxLayout(act_widget)
             act_layout.setContentsMargins(2, 0, 2, 0)
+            act_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
             act_layout.setSpacing(6)
 
             del_btn = QPushButton("🗑️")

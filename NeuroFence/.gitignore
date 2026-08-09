@@ -41,6 +41,9 @@ reports/*.csv
 reports/*.xlsx
 uploads/*
 !uploads/.gitkeep
+*.db-wal
+*.db-shm
+*.db-journal
 
 # Environment files
 .env

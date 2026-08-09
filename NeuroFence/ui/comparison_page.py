@@ -34,6 +34,9 @@ from services.comparison_service import ComparisonItem, ComparisonService, ScanC
 from services.scan_history_service import ScanHistoryService
 from ui.styles import COMPARISON_STYLESHEET
 
+from ui.cards import StatCard
+from visualization.comparison_charts import ComparisonChartWidget
+
 log = logging.getLogger(__name__)
 _T = ThemeColors()
 
@@ -41,12 +44,16 @@ _T = ThemeColors()
 class ComparisonPage(QWidget):
     """Page widget for comparing two model scans side-by-side."""
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        history_service: ScanHistoryService | None = None,
+    ) -> None:
         super().__init__(parent)
         self.setObjectName("ComparisonPanelContainer")
         self.setStyleSheet(COMPARISON_STYLESHEET)
 
-        self._history_service = ScanHistoryService()
+        self._history_service = history_service or ScanHistoryService()
         self._comparison_service = ComparisonService(self._history_service)
         self._available_scans: list[dict[str, Any]] = []
 
@@ -113,7 +120,12 @@ class ComparisonPage(QWidget):
 
         layout.addWidget(sel_card)
 
-        # ── 2. Summary Verdict Box ────────────────────────────────────
+        # ── 2. Summary Stat Cards ─────────────────────────────────────
+        self._summary_cards_layout = QHBoxLayout()
+        self._summary_cards_layout.setSpacing(14)
+        layout.addLayout(self._summary_cards_layout)
+
+        # ── 3. Summary Verdict Box ────────────────────────────────────
         self.verdict_box = QFrame()
         self.verdict_box.setObjectName("VerdictBox")
         verdict_layout = QHBoxLayout(self.verdict_box)
@@ -124,7 +136,22 @@ class ComparisonPage(QWidget):
         verdict_layout.addWidget(self.verdict_label)
         layout.addWidget(self.verdict_box)
 
-        # ── 3. Side-by-Side Comparison Table ─────────────────────────
+        # ── 4. Comparison Charts ──────────────────────────────────────
+        chart_card = QFrame()
+        chart_card.setObjectName("ComparisonChartCard")
+        chart_layout = QVBoxLayout(chart_card)
+        chart_layout.setContentsMargins(16, 16, 16, 16)
+        chart_layout.setSpacing(12)
+
+        c_title = QLabel("📈  Side-by-Side Visual Delta Analytics")
+        c_title.setObjectName("ComparisonTitle")
+        chart_layout.addWidget(c_title)
+
+        self.charts_widget = ComparisonChartWidget()
+        chart_layout.addWidget(self.charts_widget)
+        layout.addWidget(chart_card)
+
+        # ── 5. Side-by-Side Comparison Table ─────────────────────────
         table_card = QFrame()
         table_card.setObjectName("ComparisonCard")
         t_layout = QVBoxLayout(table_card)
@@ -192,6 +219,10 @@ class ComparisonPage(QWidget):
             if len(self._available_scans) >= 2:
                 self.combo_a.setCurrentIndex(1)
                 self.combo_b.setCurrentIndex(0)
+                id_a = self.combo_a.currentData()
+                id_b = self.combo_b.currentData()
+                if id_a is not None and id_b is not None:
+                    self._execute_comparison(id_a, id_b)
 
         except Exception as exc:
             log.exception("Failed to populate comparison scan selectors: %s", exc)
@@ -243,6 +274,32 @@ class ComparisonPage(QWidget):
         # Render Verdict
         self.verdict_label.setText(f"💡 {result.summary_verdict}")
 
+        # Render Summary Cards
+        while self._summary_cards_layout.count():
+            item = self._summary_cards_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        name_a = str(result.scan_a.get("filename", "Scan A"))
+        score_a = float(result.scan_a.get("security_score", 0.0))
+        name_b = str(result.scan_b.get("filename", "Scan B"))
+        score_b = float(result.scan_b.get("security_score", 0.0))
+        diff_score = round(score_b - score_a, 1)
+
+        card_a = StatCard("🅰️", f"{score_a:.1f}", f"Baseline: {name_a[:14]}", accent_color=_T.accent)
+        card_b = StatCard("🅱️", f"{score_b:.1f}", f"Target: {name_b[:14]}", accent_color=_T.accent_light)
+
+        delta_color = _T.success if diff_score > 0 else (_T.danger if diff_score < 0 else _T.info)
+        delta_sign = "+" if diff_score > 0 else ""
+        card_delta = StatCard("⚡", f"{delta_sign}{diff_score:.1f}", "Score Delta (B - A)", accent_color=delta_color)
+
+        self._summary_cards_layout.addWidget(card_a)
+        self._summary_cards_layout.addWidget(card_b)
+        self._summary_cards_layout.addWidget(card_delta)
+
+        # Update Comparison Charts
+        self.charts_widget.update_charts(result.scan_a, result.scan_b)
+
         # Render Table Rows
         self.table.setRowCount(0)
         self.table.setRowCount(len(result.metrics))
@@ -256,17 +313,20 @@ class ComparisonPage(QWidget):
             # Col 1: Scan A
             va_str = f"{item.val_a}{item.unit if item.unit else ''}"
             a_item = QTableWidgetItem(va_str)
+            a_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             a_item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
             self.table.setItem(row_idx, 1, a_item)
 
             # Col 2: Scan B
             vb_str = f"{item.val_b}{item.unit if item.unit else ''}"
             b_item = QTableWidgetItem(vb_str)
+            b_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             b_item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
             self.table.setItem(row_idx, 2, b_item)
 
             # Col 3: Difference
             diff_item = QTableWidgetItem(item.difference_str)
+            diff_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             diff_item.setFlags(Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsEnabled)
             self.table.setItem(row_idx, 3, diff_item)
 

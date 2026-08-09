@@ -81,7 +81,7 @@ class DatabaseManager:
     # ── Schema ───────────────────────────────────────────────────────
 
     def _create_tables(self) -> None:
-        """Ensure all application tables exist."""
+        """Ensure all application tables exist with proper indexes."""
         with self._connect() as conn:
             conn.execute(
                 """
@@ -179,12 +179,17 @@ class DatabaseManager:
                 );
                 """
             )
-            from database.scan_summary import ScanSummaryRepository
+            # Create indexes on foreign key columns for fast joins and queries
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_model_inspection_model_id ON model_inspection(model_id);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_prompt_history_model_id ON prompt_history(model_id);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_activation_history_prompt_id ON activation_history(prompt_id);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_security_scans_model_id ON security_scans(model_id);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_security_findings_scan_id ON security_findings(scan_id);")
 
+            from database.scan_summary import ScanSummaryRepository
             ScanSummaryRepository(self._db_path).create_table()
 
             from database.generated_reports import GeneratedReportsRepository
-
             GeneratedReportsRepository(self._db_path).create_table()
 
     # ── Write operations ─────────────────────────────────────────────

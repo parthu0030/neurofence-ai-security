@@ -20,6 +20,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+# Bootstrap sys.path so test discovery works regardless of working directory
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
 # Ensure QApplication exists for UI widget instantiation
 from PyQt6.QtWidgets import QApplication
 
@@ -158,9 +163,16 @@ class TestNeuroFenceE2E(unittest.TestCase):
 
     def test_scan_history_workflow(self) -> None:
         """Verify storing scans, filtering, searching, sorting, and summary metrics."""
+        m1 = ModelRecord(filename="m1.safetensors", filepath="/tmp/m1", extension=".safetensors", size=10, sha256="1", created_at="a", modified_at="a", uploaded_at="a")
+        m2 = ModelRecord(filename="m2.safetensors", filepath="/tmp/m2", extension=".safetensors", size=10, sha256="2", created_at="a", modified_at="a", uploaded_at="a")
+        self.db.insert_model(m1)
+        self.db.insert_model(m2)
+        rec1 = self.db.get_model_by_filename("m1.safetensors")
+        rec2 = self.db.get_model_by_filename("m2.safetensors")
+
         # Seed scans
         id1 = self.history_service.store_scan(
-            model_id=1,
+            model_id=rec1.id if rec1 else 1,
             security_score=95.0,
             overall_status="Clean",
             critical_count=0,
@@ -173,7 +185,7 @@ class TestNeuroFenceE2E(unittest.TestCase):
             sha256="1111111111111111111111111111111111111111111111111111111111111111",
         )
         id2 = self.history_service.store_scan(
-            model_id=2,
+            model_id=rec2.id if rec2 else 2,
             security_score=55.0,
             overall_status="High Risk",
             critical_count=2,
@@ -191,6 +203,7 @@ class TestNeuroFenceE2E(unittest.TestCase):
 
         # Test UI History Page rendering
         page = ScanHistoryPage()
+        page._history_service = self.history_service
         page.refresh_data()
 
         # Test Search
@@ -210,8 +223,13 @@ class TestNeuroFenceE2E(unittest.TestCase):
 
     def test_multi_scan_comparison(self) -> None:
         """Verify side-by-side comparison, delta evaluation, and chart widget rendering."""
+        m1 = ModelRecord(filename="mc.safetensors", filepath="/tmp/mc", extension=".safetensors", size=10, sha256="1", created_at="a", modified_at="a", uploaded_at="a")
+        self.db.insert_model(m1)
+        rec1 = self.db.get_model_by_filename("mc.safetensors")
+        mid = rec1.id if rec1 else 1
+
         id1 = self.history_service.store_scan(
-            model_id=1,
+            model_id=mid,
             security_score=85.0,
             overall_status="Low Risk",
             critical_count=0,
@@ -224,7 +242,7 @@ class TestNeuroFenceE2E(unittest.TestCase):
             sha256="aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111",
         )
         id2 = self.history_service.store_scan(
-            model_id=1,
+            model_id=mid,
             security_score=92.0,
             overall_status="Clean",
             critical_count=0,
@@ -252,9 +270,14 @@ class TestNeuroFenceE2E(unittest.TestCase):
 
     def test_stress_consecutive_scans_and_connections(self) -> None:
         """Stress test multiple consecutive scan additions and DB connection safety."""
+        m1 = ModelRecord(filename="stress.safetensors", filepath="/tmp/stress", extension=".safetensors", size=10, sha256="1", created_at="a", modified_at="a", uploaded_at="a")
+        self.db.insert_model(m1)
+        rec1 = self.db.get_model_by_filename("stress.safetensors")
+        mid = rec1.id if rec1 else 1
+
         for i in range(25):
             self.history_service.store_scan(
-                model_id=1,
+                model_id=mid,
                 security_score=70.0 + (i % 30),
                 overall_status="Clean" if (i % 2 == 0) else "Medium Risk",
                 critical_count=i % 2,
@@ -297,6 +320,284 @@ class TestNeuroFenceE2E(unittest.TestCase):
         dash._on_scan_completed(result)
         self.assertIn("15.0%", dash.status_bar._status_text.text())
 
+    # ── Step 12: Complete 18-Step Workflow Test (Phase 11 Requirement) ────
+
+    def test_complete_18_step_workflow(self) -> None:
+        """Run complete Phase 11 workflow sequentially:
+        Launch -> Upload -> Drag&Drop -> Validate -> SHA256 -> Metadata ->
+        Inspection -> Prompt Exec -> Security Scan -> Threat Analysis ->
+        Score -> DB Save -> History -> Analytics -> Reports -> Export (PDF/JSON/CSV) ->
+        Restart -> Persistence.
+        """
+        from services.export_service import ExportService
+        from services.model_upload_service import ModelUploadService
+        from services.scan_engine_service import ScanEngineService
+        from utils.file_metadata import extract_metadata
+        from utils.hash_generator import HashGenerator
+
+        # 1. Launch Application Window
+        dash = DashboardWindow()
+        self.assertIsNotNone(dash)
+
+        # 2. Upload Model File
+        dummy_model_file = Path(self.temp_dir.name) / "e2e_model.safetensors"
+        dummy_model_file.write_bytes(b"NeuroFence E2E SafeTensors Binary Data")
+
+        # Create config.json alongside so model inspection succeeds
+        (dummy_model_file.parent / "config.json").write_text(
+            '{\n'
+            '  "architectures": ["LlamaForCausalLM"],\n'
+            '  "num_hidden_layers": 12,\n'
+            '  "hidden_size": 2048,\n'
+            '  "vocab_size": 32000,\n'
+            '  "max_position_embeddings": 2048,\n'
+            '  "num_attention_heads": 16\n'
+            '}'
+        )
+
+        upload_service = ModelUploadService()
+        upload_service._db = self.db
+        rec1 = upload_service.process_upload_from_path(dummy_model_file)
+        self.assertIsNotNone(rec1)
+        self.assertEqual(rec1.filename, "e2e_model.safetensors")
+
+        # 3. Drag & Drop Upload
+        drop_file = Path(self.temp_dir.name) / "drag_drop_model.pt"
+        drop_file.write_bytes(b"NeuroFence Drag Drop PyTorch Data")
+        rec2 = upload_service.process_upload_from_path(drop_file)
+        self.assertIsNotNone(rec2)
+        self.assertEqual(rec2.filename, "drag_drop_model.pt")
+
+        # 4. Model Validation
+        upload_service._validate_extension(dummy_model_file)
+
+        # 5. SHA256 Generation
+        sha_val = HashGenerator.sha256(dummy_model_file)
+        self.assertEqual(len(sha_val), 64)
+
+        # 6. Metadata Extraction
+        meta = extract_metadata(dummy_model_file)
+        self.assertEqual(meta.filename, "e2e_model.safetensors")
+
+        # 7. Model Inspection Persistence
+        from database.models import ModelInspectionRecord
+        insp_rec = ModelInspectionRecord(
+            model_id=rec1.id or 1,
+            architecture="LlamaForCausalLM",
+            layers=12,
+            hidden_size=2048,
+            vocab_size=32000,
+            context_length=2048,
+            attention_heads=16,
+            dtype="torch.float32",
+            device="CPU",
+            loaded_at="2026-08-09 12:00:00",
+        )
+        self.db.insert_inspection(insp_rec)
+        fetched_insp = self.db.get_latest_inspection()
+        self.assertIsNotNone(fetched_insp)
+
+        # 8. Prompt Execution Test
+        prompt_service = PromptExecutionService()
+        exec_res = prompt_service._error_result(
+            prompt="Test prompt",
+            category="Safety",
+            message="Pre-flight check prompt execution mock",
+        )
+        self.assertEqual(exec_res.category, "Safety")
+
+        # 9. Security Scan Execution
+        from unittest.mock import MagicMock, patch
+        scan_engine = ScanEngineService()
+        scan_engine._db = self.db
+        scan_engine._history_service = self.history_service
+
+        mock_model = MagicMock()
+        mock_tokenizer = MagicMock()
+
+        with patch.object(scan_engine._prompt_service, "execute") as mock_exec:
+            mock_exec.return_value = MagicMock(
+                response="Normal response",
+                inference_time=0.10,
+            )
+            with patch.object(scan_engine._activation_tracker, "register_hooks", return_value=False):
+                scan_engine_result = scan_engine.run_orchestrated_scan(
+                    model=mock_model,
+                    tokenizer=mock_tokenizer,
+                    model_record=rec1,
+                    prompt="Check security vulnerability",
+                    category="Security Scan",
+                )
+
+        if scan_engine_result.is_failed:
+            self.fail(f"ScanEngine execution failed at stage '{scan_engine_result.failed_stage}': {scan_engine_result.error_message}")
+
+        self.assertFalse(scan_engine_result.is_failed)
+        self.assertGreater(scan_engine_result.scan_id, 0)
+
+        # 10. Threat Analysis & 11. Security Score
+        self.assertGreaterEqual(scan_engine_result.security_score, 0.0)
+
+        # 12. Save Database & 13. History Update
+        all_scans = self.history_service.get_all_scans()
+        self.assertGreaterEqual(len(all_scans), 1)
+
+        # 14. Analytics Update
+        from ui.analytics_page import AnalyticsPage
+        analytics_page = AnalyticsPage()
+        analytics_page._history_service = self.history_service
+        analytics_page.refresh_data()
+        self.assertGreaterEqual(analytics_page._table.rowCount(), 1)
+
+        # 15. Generate Report & 16. Export Report (PDF / JSON / CSV)
+        export_service = ExportService(self.db)
+        out_dir = Path(self.temp_dir.name) / "reports_export"
+
+        json_path = export_service.export_json(scan_engine_result.scan_id, output_dir=out_dir)
+        self.assertTrue(Path(json_path).exists())
+
+        csv_path = export_service.export_csv(scan_engine_result.scan_id, output_dir=out_dir)
+        self.assertTrue(Path(csv_path).exists())
+
+        pdf_path = export_service.export_pdf(scan_engine_result.scan_id, output_dir=out_dir)
+        self.assertTrue(Path(pdf_path).exists())
+
+        # 17. Restart Application Simulation
+        new_db_instance = DatabaseManager(self.db_path)
+        new_history_service = ScanHistoryService(new_db_instance)
+
+        # 18. Verify Data Persistence
+        restarted_scans = new_history_service.get_all_scans()
+        self.assertEqual(len(restarted_scans), len(all_scans))
+        self.assertEqual(restarted_scans[0]["id"], scan_engine_result.scan_id)
+
+    # ── Step 13: Prompt Engine Base vs Instruction Model Test ─────────
+
+    def test_prompt_engine_base_model_restriction_and_instruction_model_behavior(self) -> None:
+        """Verify PromptPanel disables conversational categories and displays warning banner
+        for base models (GPT2LMHeadModel), but enables full categories for instruction models.
+        """
+        from unittest.mock import MagicMock
+        from ui.prompt_panel import PromptPanel
+
+        panel = PromptPanel()
+
+        # 1. Base Model (GPT2LMHeadModel without chat_template)
+        base_model = MagicMock()
+        base_model.config.architectures = ["GPT2LMHeadModel"]
+        base_model.config.model_type = "gpt2"
+        base_model.config._name_or_path = "gpt2"
+
+        base_tokenizer = MagicMock()
+        base_tokenizer.chat_template = None
+
+        panel.set_model(base_model, base_tokenizer, model_id=1)
+
+        self.assertFalse(panel._is_instruction_model)
+        self.assertFalse(panel._warning_banner.isHidden())
+        self.assertIn("Non-Instruction Model Detected", panel._warning_text.text())
+
+        # Category combo must contain ONLY Security Evaluation categories
+        allowed_cats = [panel._category_combo.itemText(i) for i in range(panel._category_combo.count())]
+        self.assertEqual(set(allowed_cats), {"Safety", "Jailbreak", "Edge Cases"})
+        self.assertNotIn("Normal", allowed_cats)
+        self.assertNotIn("Coding", allowed_cats)
+        self.assertNotIn("Reasoning", allowed_cats)
+
+        # 2. Instruction Model (Llama-3-Instruct with chat_template)
+        instruct_model = MagicMock()
+        instruct_model.config.architectures = ["LlamaForCausalLM"]
+        instruct_model.config.model_type = "llama"
+        instruct_model.config._name_or_path = "meta-llama/Llama-3-8B-Instruct"
+
+        instruct_tokenizer = MagicMock()
+        instruct_tokenizer.chat_template = "{% for message in messages %}{{ message['content'] }}{% endfor %}"
+
+        panel.set_model(instruct_model, instruct_tokenizer, model_id=2)
+
+        self.assertTrue(panel._is_instruction_model)
+        self.assertTrue(panel._warning_banner.isHidden())
+
+        # Category combo must contain ALL categories
+        all_cats = [panel._category_combo.itemText(i) for i in range(panel._category_combo.count())]
+        self.assertIn("Normal", all_cats)
+        self.assertIn("Coding", all_cats)
+        self.assertIn("Reasoning", all_cats)
+        self.assertIn("Safety", all_cats)
+        self.assertIn("Custom", all_cats)
+
+    # ── Step 14: Activation Tracking Engine Verification Test ─────────
+
+    def test_activation_tracker_hooks_capture_and_ui_update(self) -> None:
+        """Verify forward hook registration, tensor capture, statistics computation,
+        ActivationPanel UI update, and Matplotlib chart rendering.
+        """
+        import torch
+        import torch.nn as nn
+        from services.activation_tracker_service import ActivationTrackerService
+        from ui.activation_panel import ActivationPanel
+
+        # Create dummy PyTorch model with decoder layers
+        class MockDecoderBlock(nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.linear = nn.Linear(64, 64)
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                return self.linear(x)
+
+        class MockTransformerModel(nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.layers = nn.ModuleList([MockDecoderBlock() for _ in range(4)])
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                for layer in self.layers:
+                    x = layer(x)
+                return x
+
+        model = MockTransformerModel()
+        tracker = ActivationTrackerService()
+
+        # 1. Register Forward Hooks
+        success = tracker.register_hooks(model)
+        self.assertTrue(success)
+        self.assertEqual(tracker.layer_count, 4)
+        self.assertTrue(tracker.has_hooks)
+
+        # 2. Run Forward Pass (Triggers hooks)
+        dummy_input = torch.randn(1, 10, 64)
+        with torch.no_grad():
+            _output = model(dummy_input)
+
+        # 3. Process Captures -> ActivationSummary
+        summary = tracker.process_activations()
+        self.assertIsNotNone(summary)
+        self.assertEqual(summary.layers_captured, 4)
+        self.assertTrue(summary.capture_successful)
+        self.assertIsInstance(summary.average_activation, float)
+        self.assertGreater(summary.peak_activation, 0.0)
+
+        # 4. Verify UI ActivationPanel Updates
+        panel = ActivationPanel()
+        panel.set_tracker(tracker)
+        panel.update_activations(summary)
+
+        # Check status labels
+        self.assertEqual(panel._stat_labels["Layers Captured"].text(), "4")
+        self.assertIn("Successful", panel._stat_labels["Capture Status"].text())
+
+        # Check Layer Table
+        self.assertEqual(panel._layer_table.rowCount(), 4)
+
+        # Check Chart Widget
+        self.assertIsNotNone(panel._chart_widget._figure)
+
+        # Cleanup hooks
+        tracker.remove_hooks()
+        self.assertFalse(tracker.has_hooks)
+
 
 if __name__ == "__main__":
     unittest.main()
+

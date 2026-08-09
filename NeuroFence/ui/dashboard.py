@@ -612,5 +612,11 @@ class DashboardWindow(QWidget):
                 self.card_active_model.set_value(latest_model.filename)
             else:
                 self.card_active_model.set_value("None")
+
+            if scans:
+                latest_scan_date = str(scans[0].get("scan_date", "Never"))[:16]
+                self.info_panel.update_last_scan_time(latest_scan_date)
+            else:
+                self.info_panel.update_last_scan_time("Never")
         except Exception:
             log.exception("Failed to update dashboard stat cards from database.")

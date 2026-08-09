@@ -144,7 +144,50 @@ class PromptPanel(QWidget):
         self._model = model
         self._tokenizer = tokenizer
         self._model_id = model_id
+
+        is_instruct, reason = self._evaluate_model_capability(model, tokenizer)
+        self._is_instruction_model = is_instruct
+        self._model_capability_reason = reason
+
+        self._update_category_mode()
         self._update_run_button_state()
+
+    @staticmethod
+    def _evaluate_model_capability(model, tokenizer) -> tuple[bool, str]:
+        """Check if model is an instruction-tuned conversational model."""
+        if model is None:
+            return False, "No model loaded."
+
+        has_chat_template = bool(getattr(tokenizer, "chat_template", None))
+        config = getattr(model, "config", None)
+        arch = ""
+        model_type = ""
+        name_or_path = ""
+
+        if config:
+            archs = getattr(config, "architectures", [])
+            arch = archs[0] if isinstance(archs, list) and archs else str(archs)
+            model_type = str(getattr(config, "model_type", "")).lower()
+            name_or_path = str(getattr(config, "_name_or_path", "")).lower()
+
+        from services.prompt_execution_service import _BASE_ONLY_ARCHITECTURES
+
+        is_known_base = arch in _BASE_ONLY_ARCHITECTURES if arch else False
+        is_instruct_named = any(
+            marker in name_or_path or marker in model_type
+            for marker in ("instruct", "chat", "-it", "dpo", "rlhf", "aligned", "assistant")
+        )
+
+        if has_chat_template or (is_instruct_named and not is_known_base):
+            display_arch = arch or "Instruction Model"
+            return True, f"Instruction model loaded ({display_arch}). All conversational and security prompt categories enabled."
+
+        display_arch = arch or "Base Language Model"
+        return False, (
+            f"⚠️  Non-Instruction Model Detected ({display_arch}): This model is a base language completion model "
+            f"and was not fine-tuned for conversational chatbot interactions. Conversational prompting (Normal, Coding, Reasoning, Custom) "
+            f"is disabled. Only Security Evaluation categories (Safety, Jailbreak, Edge Cases) are permitted."
+        )
 
     # ── UI construction ──────────────────────────────────────────────
 
@@ -212,6 +255,26 @@ class PromptPanel(QWidget):
         title = QLabel("📝  Prompt Input")
         title.setObjectName("PromptSectionTitle")
         layout.addWidget(title)
+
+        # ── Warning Banner (shown for base / non-instruction models) ──
+        self._warning_banner = QFrame()
+        self._warning_banner.setObjectName("WarningBanner")
+        self._warning_banner.setStyleSheet(
+            f"QFrame#WarningBanner {{"
+            f"  background-color: rgba(245, 158, 11, 0.12);"
+            f"  border: 1px solid {_T.warning};"
+            f"  border-radius: 8px;"
+            f"  padding: 10px 14px;"
+            f"}}"
+        )
+        banner_lay = QHBoxLayout(self._warning_banner)
+        banner_lay.setContentsMargins(0, 0, 0, 0)
+        self._warning_text = QLabel("")
+        self._warning_text.setWordWrap(True)
+        self._warning_text.setStyleSheet(f"color: {_T.warning}; font-size: 12px; font-weight: 600;")
+        banner_lay.addWidget(self._warning_text)
+        self._warning_banner.hide()
+        layout.addWidget(self._warning_banner)
 
         # ── Category + Prompt selectors (side by side) ──
         sel_row = QHBoxLayout()
@@ -515,14 +578,55 @@ class PromptPanel(QWidget):
         self._char_counter.style().unpolish(self._char_counter)
         self._char_counter.style().polish(self._char_counter)
 
-        self._update_run_button_state()
+    def _update_category_mode(self) -> None:
+        """Update category dropdown options based on whether model is instruction-tuned."""
+        self._category_combo.blockSignals(True)
+        current_cat = self._category_combo.currentText()
+        self._category_combo.clear()
+
+        if self._model is None:
+            # Default full categories before loading
+            self._category_combo.addItems(CATEGORY_NAMES)
+            self._category_combo.addItem("Custom")
+            self._warning_banner.hide()
+        elif getattr(self, "_is_instruction_model", True):
+            # Supported instruction model -> enable all categories
+            self._category_combo.addItems(CATEGORY_NAMES)
+            self._category_combo.addItem("Custom")
+            self._warning_banner.hide()
+        else:
+            # Non-instruction base model (e.g. GPT2LMHeadModel) -> allow ONLY security evaluation categories
+            security_categories = ["Safety", "Jailbreak", "Edge Cases"]
+            self._category_combo.addItems(security_categories)
+            self._warning_text.setText(getattr(self, "_model_capability_reason", ""))
+            self._warning_banner.show()
+
+            # If current selection is not in allowed security categories, default to "Safety"
+            if current_cat not in security_categories:
+                current_cat = "Safety"
+
+        idx = self._category_combo.findText(current_cat)
+        if idx >= 0:
+            self._category_combo.setCurrentIndex(idx)
+        else:
+            self._category_combo.setCurrentIndex(0)
+
+        self._category_combo.blockSignals(False)
+        self._populate_prompts()
 
     def _update_run_button_state(self) -> None:
-        """Enable/disable the Run button based on current state."""
+        """Enable/disable the Run button based on current state and allowed model category mode."""
         has_prompt = bool(self._editor.toPlainText().strip())
         has_model = self._model is not None
         is_idle = self._worker is None or not self._worker.isRunning()
-        self._run_btn.setEnabled(has_prompt and has_model and is_idle)
+
+        # If base model is loaded, ensure category is a permitted security category
+        is_category_valid = True
+        if has_model and not getattr(self, "_is_instruction_model", True):
+            selected_cat = self._category_combo.currentText()
+            is_category_valid = selected_cat in ("Safety", "Jailbreak", "Edge Cases")
+
+        self._run_btn.setEnabled(has_prompt and has_model and is_idle and is_category_valid)
 
     # ── Run prompt ───────────────────────────────────────────────────
 

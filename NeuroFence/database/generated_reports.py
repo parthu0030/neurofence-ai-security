@@ -11,7 +11,6 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-# pyrefly: ignore [missing-import]
 from database.models import GeneratedReportRecord
 
 log = logging.getLogger(__name__)
@@ -37,6 +36,8 @@ class GeneratedReportsRepository:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._db_path)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
         return conn
 
     # ── Schema initialization ────────────────────────────────────────
@@ -57,6 +58,7 @@ class GeneratedReportsRepository:
                 );
                 """
             )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_generated_reports_scan_id ON generated_reports(scan_id);")
 
     # ── Write operations ─────────────────────────────────────────────
 

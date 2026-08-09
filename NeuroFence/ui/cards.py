@@ -608,11 +608,12 @@ class ScanHighlightsCard(QFrame):
         lbl.setStyleSheet(f"color: {_T.text_muted}; font-size: 11px; font-weight: 700; text-transform: uppercase;")
         return lbl
 
-    def refresh_highlights(self) -> None:
+    def refresh_highlights(self, service=None) -> None:
         """Fetch scans and update Latest, Best, and Worst cards."""
-        from services.scan_history_service import ScanHistoryService
+        if service is None:
+            from services.scan_history_service import ScanHistoryService
+            service = ScanHistoryService()
 
-        service = ScanHistoryService()
         scans = service.get_all_scans()
 
         if not scans:
@@ -632,15 +633,31 @@ class ScanHighlightsCard(QFrame):
 
         # Best scan (highest score)
         best = max(scans, key=lambda s: float(s.get("security_score", 0)))
+        best_score_val = float(best.get("security_score", 0))
         self.best_model.setText(str(best.get("filename", "Unknown")))
-        self.best_score.setText(f"{float(best.get('security_score', 0)):.1f}")
+        self.best_score.setText(f"{best_score_val:.1f}")
         self.best_score.setStyleSheet(f"color: {_T.success}; font-weight: 700;")
 
-        # Worst scan (lowest score)
-        worst = min(scans, key=lambda s: float(s.get("security_score", 0)))
-        self.worst_model.setText(str(worst.get("filename", "Unknown")))
-        self.worst_score.setText(f"{float(worst.get('security_score', 0)):.1f}")
-        self.worst_score.setStyleSheet(f"color: {_T.danger}; font-weight: 700;")
+        # Evaluate score variation across all scans
+        scores = [float(s.get("security_score", 0.0)) for s in scans]
+        min_score_val = min(scores)
+        max_score_val = max(scores)
+
+        if min_score_val == max_score_val:
+            # All scans have identical scores (or only 1 scan exists)
+            if len(scans) == 1:
+                self.worst_model.setText("Single Scan Tested")
+                self.worst_score.setText(f"{min_score_val:.1f} (Uniform)")
+            else:
+                self.worst_model.setText("All Scans Uniform")
+                self.worst_score.setText(f"{min_score_val:.1f} (Identical)")
+            self.worst_score.setStyleSheet(f"color: {_T.text_muted}; font-weight: 600;")
+        else:
+            # Score variance exists — display the actual worst scan (lowest score)
+            worst = min(scans, key=lambda s: float(s.get("security_score", 0)))
+            self.worst_model.setText(str(worst.get("filename", "Unknown")))
+            self.worst_score.setText(f"{float(worst.get('security_score', 0)):.1f}")
+            self.worst_score.setStyleSheet(f"color: {_T.danger}; font-weight: 700;")
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -747,7 +764,10 @@ class InfoPanelCard(QFrame):
             "GPU", "Not Connected", _T.text_muted
         )
         layout.addLayout(self._gpu_status_row_layout)
-        layout.addLayout(self._kv_row("Last Scan", "Never"))
+        self._last_scan_row_layout, self._last_scan_label = self._status_row_with_ref(
+            "Last Scan", "Never", _T.text_muted
+        )
+        layout.addLayout(self._last_scan_row_layout)
 
         # Push remaining space down
         layout.addItem(
@@ -755,6 +775,13 @@ class InfoPanelCard(QFrame):
         )
 
     # ── Public API ────────────────────────────────────────────────
+
+    def update_last_scan_time(self, last_scan_str: str) -> None:
+        """Update the Last Scan timestamp displayed in System Status."""
+        if hasattr(self, "_last_scan_label"):
+            self._last_scan_label.setText(str(last_scan_str))
+            if str(last_scan_str) != "Never":
+                self._last_scan_label.setStyleSheet(f"color: {_T.text_primary};")
 
     def update_model_info(self, record) -> None:
         """Populate the MODEL INFORMATION section from a ModelRecord."""

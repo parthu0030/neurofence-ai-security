@@ -46,6 +46,8 @@ class ScanSummaryRepository:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._db_path)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
         return conn
 
     # ── Schema initialization ────────────────────────────────────────
@@ -75,6 +77,8 @@ class ScanSummaryRepository:
                 );
                 """
             )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_scan_summary_model_id ON scan_summary(model_id);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_scan_summary_scan_date ON scan_summary(scan_date);")
             # Ensure optional migration columns exist for existing database files
             cursor = conn.execute("PRAGMA table_info(scan_summary);")
             columns = {row["name"] for row in cursor.fetchall()}
@@ -204,7 +208,11 @@ class ScanSummaryRepository:
         ]
 
     def get_summaries_with_model_info(self) -> list[dict[str, Any]]:
-        """Return scan summaries joined with model filename and inspection architecture."""
+        """Return scan summaries joined with model filename and inspection architecture.
+        
+        Uses subqueries and GROUP BY s.id to prevent duplicate rows when multiple
+        inspection records exist for the same model_id.
+        """
         query = """
             SELECT
                 s.id AS id,
@@ -227,7 +235,12 @@ class ScanSummaryRepository:
                 COALESCE(s.scan_end_time, s.scan_date) AS scan_end_time
             FROM scan_summary s
             LEFT JOIN uploaded_models m ON s.model_id = m.id
-            LEFT JOIN model_inspection i ON s.model_id = i.model_id
+            LEFT JOIN (
+                SELECT model_id, MAX(architecture) AS architecture
+                FROM model_inspection
+                GROUP BY model_id
+            ) i ON s.model_id = i.model_id
+            GROUP BY s.id
             ORDER BY s.scan_date DESC, s.id DESC;
         """
         with self._connect() as conn:

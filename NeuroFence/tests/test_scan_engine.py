@@ -1,9 +1,16 @@
-"""Unit tests for ProgressTracker and ScanEngineService orchestration using unittest."""
+from __future__ import annotations
 
+import sys
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from services.progress_tracker import SCAN_STAGES, ProgressTracker
+# Bootstrap sys.path so test discovery works regardless of working directory
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
+from services.progress_tracker_service import SCAN_STAGES, ProgressTrackerService as ProgressTracker
 from services.scan_engine_service import ScanEngineResult, ScanEngineService
 
 

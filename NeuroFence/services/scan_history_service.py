@@ -102,12 +102,18 @@ class ScanHistoryService:
             log.exception("Error deleting scan ID %d: %s", scan_id, exc)
             return False
 
-    # ── Retrieval ────────────────────────────────────────────────────
-
     def get_all_scans(self) -> list[dict[str, Any]]:
-        """Return all scan summaries with joined model metadata."""
+        """Return all scan summaries with joined model metadata (deduplicated by scan ID)."""
         try:
-            return self._db.get_scan_summaries_with_model_info()
+            raw = self._db.get_scan_summaries_with_model_info()
+            seen_ids = set()
+            unique_scans = []
+            for scan in raw:
+                sid = scan.get("id")
+                if sid not in seen_ids:
+                    seen_ids.add(sid)
+                    unique_scans.append(scan)
+            return unique_scans
         except Exception as exc:
             log.exception("Failed to load scan history: %s", exc)
             return []

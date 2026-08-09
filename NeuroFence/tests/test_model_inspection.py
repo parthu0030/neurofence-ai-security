@@ -3,10 +3,16 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+# Bootstrap sys.path so test discovery works regardless of working directory
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
 
 from PyQt6.QtWidgets import QApplication
 
