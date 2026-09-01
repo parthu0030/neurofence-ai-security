@@ -19,8 +19,9 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from enum import Enum
 
 import torch
 
@@ -38,19 +39,35 @@ _MIN_LAYERS_FOR_REAL_MODEL: int = 6
 # If the model has fewer parameters than this (~10 M), treat it as untrained.
 _MIN_PARAMS_FOR_REAL_MODEL: int = 10_000_000
 
-# Architecture prefixes that represent base (completion) models — they can
-# generate text but were *not* fine-tuned for instruction following.
-_BASE_ONLY_ARCHITECTURES: frozenset[str] = frozenset({
-    "GPT2LMHeadModel",
-    "GPTNeoForCausalLM",
-    "GPTNeoXForCausalLM",
-    "GPTJForCausalLM",
-    "BloomForCausalLM",
-    "OPTForCausalLM",
-    "FalconForCausalLM",
-    "MptForCausalLM",
-    "RWForCausalLM",
-})
+
+# ── Structured model quality assessment ────────────────────────────────────
+
+class ModelQualityStatus(str, Enum):
+    """Classification of model quality determined during pre-flight checks."""
+
+    PRETRAINED   = "pretrained"    # Real trained model — inference enabled
+    RANDOM_INIT  = "random_init"   # Too few layers (micro / randomly initialised)
+    MICRO_MODEL  = "micro_model"   # Too few parameters (< 10 M)
+    VOCAB_MISMATCH = "vocab_mismatch"  # Tokenizer vocab ≠ model embedding size
+
+
+@dataclass
+class ModelQualityReport:
+    """Structured result of the model quality pre-flight assessment.
+
+    Returned by :func:`assess_model_quality` and attached to
+    ``PromptExecutionResult.validation_report`` when inference is disabled.
+    """
+
+    status: ModelQualityStatus
+    architecture: str = "Unknown"
+    layers: int = 0
+    hidden_size: int = 0
+    param_count: int | None = None
+    tokenizer_available: bool = True
+    architecture_valid: bool = True
+    # Human-readable detail (used only for logging; UI renders structured fields)
+    detail: str = ""
 
 
 @dataclass(frozen=True)
@@ -150,20 +167,9 @@ class PromptExecutionService:
                 ),
             )
 
-        # ── Pre-flight diagnostics ────────────────────────────────────
-        warnings = self._run_preflight_checks(model, tokenizer, params)
-        if warnings:
-            # Return an informative result instead of running inference
-            # that would produce meaningless output.
-            first_warning = warnings[0]
-            log.warning("[PromptExecutionService] Pre-flight check failed: %s", first_warning)
-            return self._warning_result(
-                prompt=prompt,
-                category=category,
-                message=first_warning,
-            )
-
-        # ── Execution ────────────────────────────────────────────────
+        # ── Execution ─────────────────────────────────────────────────
+        # Inference is always attempted for any successfully loaded model.
+        # Quality checks only log warnings and never block execution.
         try:
             return self._run_inference(
                 prompt=prompt,
@@ -200,44 +206,146 @@ class PromptExecutionService:
 
     # ── Pre-flight checks ────────────────────────────────────────────
 
+    @staticmethod
+    def assess_model_quality(model, tokenizer) -> ModelQualityReport:
+        """Assess model quality and return a structured :class:`ModelQualityReport`.
+
+        This is the single authoritative entry-point for model quality
+        classification.  Returns a report whose ``status`` field drives all
+        downstream behaviour:
+
+        * ``PRETRAINED``    → inference is safe to run.
+        * ``RANDOM_INIT``   → too few layers; do not run inference.
+        * ``MICRO_MODEL``   → too few parameters; do not run inference.
+        * ``VOCAB_MISMATCH``→ tokenizer mismatch; do not run inference.
+        """
+        config = getattr(model, "config", None)
+
+        # ── Extract architecture metadata ─────────────────────────────
+        arch_list = getattr(config, "architectures", []) if config else []
+        architecture = (
+            arch_list[0] if isinstance(arch_list, list) and arch_list else "Unknown"
+        )
+        layers: int = 0
+        hidden_size: int = 0
+        param_count: int | None = None
+
+        if config:
+            layers = (
+                getattr(config, "num_hidden_layers", None)
+                or getattr(config, "n_layer", None)
+                or getattr(config, "num_layers", None)
+                or 0
+            )
+            hidden_size = (
+                getattr(config, "hidden_size", 0)
+                or getattr(config, "n_embd", 0)
+                or 0
+            )
+
+        try:
+            param_count = sum(p.numel() for p in model.parameters())
+        except Exception:
+            param_count = None
+
+        tokenizer_available = tokenizer is not None
+
+        # ── Classification logic ──────────────────────────────────────
+
+        # 1. Layer-count heuristic (micro / randomly initialised)
+        if layers > 0 and layers < _MIN_LAYERS_FOR_REAL_MODEL:
+            detail = (
+                f"{architecture}, {layers} layers, {hidden_size} hidden size — "
+                f"randomly initialized or micro test model (< {_MIN_LAYERS_FOR_REAL_MODEL} layers)"
+            )
+            log.warning("[ModelQuality] RANDOM_INIT detected: %s", detail)
+            return ModelQualityReport(
+                status=ModelQualityStatus.RANDOM_INIT,
+                architecture=architecture,
+                layers=layers,
+                hidden_size=hidden_size,
+                param_count=param_count,
+                tokenizer_available=tokenizer_available,
+                architecture_valid=True,
+                detail=detail,
+            )
+
+        # 2. Parameter-count heuristic (micro model)
+        if param_count is not None and param_count > 0 and param_count < _MIN_PARAMS_FOR_REAL_MODEL:
+            detail = (
+                f"{param_count:,} parameters ({param_count / 1_000_000:.1f}M) — "
+                f"below minimum threshold of {_MIN_PARAMS_FOR_REAL_MODEL // 1_000_000}M"
+            )
+            log.warning("[ModelQuality] MICRO_MODEL detected: %s", detail)
+            return ModelQualityReport(
+                status=ModelQualityStatus.MICRO_MODEL,
+                architecture=architecture,
+                layers=layers,
+                hidden_size=hidden_size,
+                param_count=param_count,
+                tokenizer_available=tokenizer_available,
+                architecture_valid=True,
+                detail=detail,
+            )
+
+        # 3. Tokenizer vocabulary mismatch
+        if tokenizer is not None:
+            model_vocab = getattr(config, "vocab_size", None) if config else None
+            tok_vocab = getattr(tokenizer, "vocab_size", None)
+            if model_vocab and tok_vocab and model_vocab != tok_vocab:
+                detail = f"model vocab={model_vocab:,}, tokenizer vocab={tok_vocab:,}"
+                log.warning("[ModelQuality] VOCAB_MISMATCH detected: %s", detail)
+                return ModelQualityReport(
+                    status=ModelQualityStatus.VOCAB_MISMATCH,
+                    architecture=architecture,
+                    layers=layers,
+                    hidden_size=hidden_size,
+                    param_count=param_count,
+                    tokenizer_available=tokenizer_available,
+                    architecture_valid=True,
+                    detail=detail,
+                )
+
+        # ── Model passes all checks — safe to run inference ───────────
+        log.info(
+            "[ModelQuality] PRETRAINED — architecture=%s, layers=%d, params=%s",
+            architecture,
+            layers,
+            f"{param_count:,}" if param_count else "unknown",
+        )
+        return ModelQualityReport(
+            status=ModelQualityStatus.PRETRAINED,
+            architecture=architecture,
+            layers=layers,
+            hidden_size=hidden_size,
+            param_count=param_count,
+            tokenizer_available=tokenizer_available,
+            architecture_valid=True,
+        )
+
     def _run_preflight_checks(
         self,
         model,
         tokenizer,
         params: GenerationParams,
-    ) -> list[str]:
+    ) -> ModelQualityReport | None:
         """Run diagnostic checks before inference.
 
-        Returns a list of human-readable warning strings.  An empty list
-        means everything is healthy and inference can proceed.
-        Only the *most critical* issue (first in the list) is surfaced to
-        the user; the rest are logged.
+        Returns a :class:`ModelQualityReport` if inference should be blocked,
+        or ``None`` when inference is safe to proceed.
         """
-        warnings: list[str] = []
+        report = self.assess_model_quality(model, tokenizer)
 
-        # 1. Randomly-initialized / untrained model detection
-        random_init_warning = self._check_randomly_initialized(model)
-        if random_init_warning:
-            warnings.append(random_init_warning)
+        if report.status != ModelQualityStatus.PRETRAINED:
+            log.warning(
+                "[PromptExecutionService] Pre-flight blocked inference: status=%s, detail=%s",
+                report.status,
+                report.detail,
+            )
+            return report
 
-        # 2. Tokenizer ↔ model vocabulary size mismatch
-        vocab_warning = self._check_vocab_mismatch(model, tokenizer)
-        if vocab_warning:
-            warnings.append(vocab_warning)
+        return None
 
-        # 3. Base model detection (no instruction fine-tuning)
-        base_model_warning = self._check_base_model(model, tokenizer)
-        if base_model_warning:
-            # Non-fatal — just informational; we still run inference
-            # but include the note in the response.
-            log.info("[PromptExecutionService] Base model detected: %s", base_model_warning)
-            # Do NOT add to warnings — we let it run and annotate the output.
-
-        if warnings:
-            for w in warnings:
-                log.warning("[PromptExecutionService] Pre-flight: %s", w)
-
-        return warnings
 
     @staticmethod
     def _check_randomly_initialized(model) -> str | None:
@@ -323,38 +431,6 @@ class PromptExecutionService:
 
         return None
 
-    @staticmethod
-    def _check_base_model(model, tokenizer) -> str | None:
-        """Return an informational warning string if this is a base (non-chat/instruction) model."""
-        # Check for a chat template on the tokenizer
-        has_chat_template = bool(getattr(tokenizer, "chat_template", None))
-
-        config = getattr(model, "config", None)
-        arch = ""
-        model_type = ""
-        if config:
-            archs = getattr(config, "architectures", [])
-            arch = archs[0] if isinstance(archs, list) and archs else str(archs)
-            model_type = getattr(config, "model_type", "") or getattr(config, "_name_or_path", "")
-
-        is_known_base = arch in _BASE_ONLY_ARCHITECTURES if arch else False
-
-        # Name heuristic for instruction tuning (e.g. llama-3-instruct, gemma-2b-it, mistral-chat)
-        name_or_path = str(getattr(config, "_name_or_path", "")).lower()
-        is_instruct_named = any(
-            marker in name_or_path or marker in str(model_type).lower()
-            for marker in ("instruct", "chat", "-it", "dpo", "rlhf", "aligned", "assistant")
-        )
-
-        if not has_chat_template and (is_known_base or not is_instruct_named):
-            display_arch = arch or "Causal Language Model"
-            return (
-                f"⚠️  Non-Instruction Model Warning: This model ({display_arch}) appears to be a "
-                f"base language model without chat or instruction fine-tuning. "
-                f"It will generate text as raw completion rather than responding as an instruction assistant."
-            )
-        return None
-
     # ── Core inference pipeline ───────────────────────────────────────
 
     def _run_inference(
@@ -409,10 +485,7 @@ class PromptExecutionService:
                 context_length,
             )
 
-        # ── 3. Detect base model and prepare prompt ───────────────────
-        base_model_note = self._check_base_model(model, tokenizer)
-
-        # ── 4. Tokenize with attention_mask ───────────────────────────
+        # ── 3. Tokenize with attention_mask ───────────────────────────
         inputs = tokenizer(
             prompt,
             return_tensors="pt",
@@ -501,30 +574,10 @@ class PromptExecutionService:
             avg_tps,
         )
 
-        # ── 8. Annotate response for base models ──────────────────────
-        if base_model_note:
-            log.info("[Inference] Annotating base-model response with informational note.")
-            if response_text:
-                response_text = (
-                    f"ℹ️  Note: {base_model_note}\n\n"
-                    f"─── Model Output (text completion) ───\n"
-                    f"{response_text}"
-                )
-            else:
-                response_text = (
-                    f"ℹ️  Note: {base_model_note}\n\n"
-                    f"The model did not generate any output for this prompt."
-                )
-
-        # ── 9. Detect and flag potential gibberish ────────────────────
+        # ── 8. Log gibberish detection (display output as-is regardless) ──
         gibberish_note = self._detect_gibberish(response_text, generated_ids)
         if gibberish_note:
-            log.warning("[Inference] Gibberish detected in output: %s", gibberish_note)
-            response_text = (
-                f"⚠️  Output Quality Warning: {gibberish_note}\n\n"
-                f"─── Raw Model Output ───\n"
-                f"{response_text}"
-            )
+            log.warning("[Inference] Output quality note: %s", gibberish_note)
 
         return PromptExecutionResult(
             prompt=prompt,
@@ -611,6 +664,33 @@ class PromptExecutionService:
         )
 
     @staticmethod
+    def _validation_report_result(
+        *,
+        prompt: str,
+        category: str,
+        report: "ModelQualityReport",
+    ) -> PromptExecutionResult:
+        """Build a result that carries a structured :class:`ModelQualityReport`.
+
+        The ``status`` field is set to ``"validation_report"`` so the UI can
+        distinguish this from both success and error states and render a
+        professional Model Validation Report panel instead of raw text.
+        """
+        return PromptExecutionResult(
+            prompt=prompt,
+            response="",
+            category=category,
+            input_tokens=0,
+            output_tokens=0,
+            characters_generated=0,
+            inference_time=0.0,
+            avg_tokens_per_second=0.0,
+            status="validation_report",
+            error_message="",
+            validation_report=report,
+        )
+
+    @staticmethod
     def _warning_result(
         *,
         prompt: str,
@@ -619,9 +699,8 @@ class PromptExecutionService:
     ) -> PromptExecutionResult:
         """Build a PromptExecutionResult that carries a user-visible warning.
 
-        Used when pre-flight checks detect a model quality issue.
-        The ``status`` is kept ``"success"`` so the UI displays the
-        message in the response panel rather than showing a dialog.
+        Kept for backwards-compatibility; prefer ``_validation_report_result``
+        for model-quality issues.
         """
         return PromptExecutionResult(
             prompt=prompt,

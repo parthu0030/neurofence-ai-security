@@ -164,6 +164,9 @@ class PromptExecutionResult:
     avg_tokens_per_second: float
     status: str = "success"
     error_message: str = ""
+    # Carries a ModelQualityReport when status == "validation_report".
+    # Never persisted to the database; purely for UI rendering.
+    validation_report: object = None
 
 
 # ═══════════════════════════════════════════════════════════════════════════

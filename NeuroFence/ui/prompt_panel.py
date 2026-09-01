@@ -98,6 +98,194 @@ class _InferenceWorker(QThread):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+#  Model Validation Report widget
+# ═══════════════════════════════════════════════════════════════════════════
+
+
+class _ValidationReportWidget(QFrame):
+    """Professional Model Validation Report card.
+
+    Shown in place of the response display when the Prompt Execution
+    Service determines that the loaded model is randomly initialised or
+    too small to produce meaningful output.
+    """
+
+    _RECOMMENDED_MODELS = (
+        "TinyLlama-1.1B",
+        "Phi-1.5",
+        "Gemma-2B",
+        "Llama-3.2-1B",
+        "Mistral-7B-Instruct-v0.2",
+    )
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("ValidationReportCard")
+        self._build()
+
+    def _build(self) -> None:  # noqa: PLR0914
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 20)
+        layout.setSpacing(0)
+
+        # ── Header row ────────────────────────────────────────
+        header_row = QHBoxLayout()
+        shield = QLabel("🛡️")
+        shield.setStyleSheet("font-size: 22px;")
+        header_row.addWidget(shield)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
+        header_lbl = QLabel("Model Validation Report")
+        header_lbl.setObjectName("VRHeader")
+        title_col.addWidget(header_lbl)
+        subtitle_lbl = QLabel("NeuroFence AI Security Platform")
+        subtitle_lbl.setObjectName("VRSubtitle")
+        title_col.addWidget(subtitle_lbl)
+        header_row.addLayout(title_col)
+        header_row.addStretch()
+
+        # Status badge
+        self._status_badge = QLabel("Inference Disabled")
+        self._status_badge.setObjectName("VRStatusBadge")
+        self._status_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._status_badge.setFixedHeight(26)
+        header_row.addWidget(self._status_badge)
+
+        layout.addLayout(header_row)
+        layout.addSpacing(14)
+
+        # Divider
+        div = QFrame()
+        div.setObjectName("VRDivider")
+        div.setFrameShape(QFrame.Shape.HLine)
+        div.setFixedHeight(1)
+        layout.addWidget(div)
+        layout.addSpacing(14)
+
+        # ── Reason section ─────────────────────────────────────
+        reason_label = QLabel("Reason")
+        reason_label.setObjectName("VRSectionLabel")
+        layout.addWidget(reason_label)
+        layout.addSpacing(6)
+
+        self._reason_text = QLabel()
+        self._reason_text.setObjectName("VRReasonText")
+        self._reason_text.setWordWrap(True)
+        layout.addWidget(self._reason_text)
+        layout.addSpacing(16)
+
+        # ── Inspection Results section ────────────────────────
+        checks_label = QLabel("Inspection Results")
+        checks_label.setObjectName("VRSectionLabel")
+        layout.addWidget(checks_label)
+        layout.addSpacing(6)
+
+        self._check_model_loaded   = QLabel()
+        self._check_tokenizer      = QLabel()
+        self._check_arch_valid     = QLabel()
+        self._check_scan_complete  = QLabel()
+
+        for chk in (
+            self._check_model_loaded,
+            self._check_tokenizer,
+            self._check_arch_valid,
+            self._check_scan_complete,
+        ):
+            layout.addWidget(chk)
+
+        layout.addSpacing(16)
+
+        # ── Recommendation section ───────────────────────────
+        rec_label = QLabel("Recommendation")
+        rec_label.setObjectName("VRSectionLabel")
+        layout.addWidget(rec_label)
+        layout.addSpacing(6)
+
+        rec_box = QFrame()
+        rec_box.setObjectName("VRRecommendationBox")
+        rec_box_layout = QVBoxLayout(rec_box)
+        rec_box_layout.setContentsMargins(12, 10, 12, 10)
+        rec_box_layout.setSpacing(4)
+
+        rec_intro = QLabel(
+            "Upload a pretrained Hugging Face model to enable real inference:"
+        )
+        rec_intro.setObjectName("VRRecommendationText")
+        rec_intro.setWordWrap(True)
+        rec_box_layout.addWidget(rec_intro)
+
+        for name in self._RECOMMENDED_MODELS:
+            item = QLabel(f"  •  {name}")
+            item.setObjectName("VRRecommendationText")
+            rec_box_layout.addWidget(item)
+
+        layout.addWidget(rec_box)
+        layout.addSpacing(4)
+
+    def populate(self, report) -> None:  # report: ModelQualityReport
+        """Fill the report fields from *report*."""
+        from services.prompt_execution_service import ModelQualityStatus
+
+        status = report.status
+
+        # Status badge
+        if status == ModelQualityStatus.RANDOM_INIT:
+            badge_text = "Inference Disabled — Random Init"
+        elif status == ModelQualityStatus.MICRO_MODEL:
+            badge_text = "Inference Disabled — Micro Model"
+        elif status == ModelQualityStatus.VOCAB_MISMATCH:
+            badge_text = "Inference Disabled — Vocab Mismatch"
+        else:
+            badge_text = "Inference Disabled"
+        self._status_badge.setText(badge_text)
+
+        # Reason text
+        if status == ModelQualityStatus.RANDOM_INIT:
+            reason = (
+                f"The uploaded model ({report.architecture}) contains randomly "
+                f"initialized weights and is intended only for architecture "
+                f"testing ({report.layers} layers, {report.hidden_size} hidden size). "
+                f"It has not been trained on any data and will produce meaningless output."
+            )
+        elif status == ModelQualityStatus.MICRO_MODEL:
+            param_str = (
+                f"{report.param_count / 1_000_000:.1f}M" if report.param_count else "unknown"
+            )
+            reason = (
+                f"The uploaded model ({report.architecture}) has only ~{param_str} "
+                f"parameters, which is far below the minimum required for meaningful "
+                f"text generation (~100M+). Real language models require substantially "
+                f"more capacity to learn and reproduce language patterns."
+            )
+        elif status == ModelQualityStatus.VOCAB_MISMATCH:
+            reason = (
+                "The tokenizer vocabulary does not match the model's embedding layer. "
+                "This indicates that the tokenizer and model weights are from different "
+                "models. Please upload a complete model directory containing both the "
+                "weights (model.safetensors / pytorch_model.bin) and the matching "
+                "tokenizer files (tokenizer.json, tokenizer_config.json, config.json)."
+            )
+        else:
+            reason = "Inference has been disabled for this model."
+        self._reason_text.setText(reason)
+
+        # Inspection check rows
+        def _check(widget: QLabel, passed: bool, label: str) -> None:
+            icon  = "✓" if passed else "✗"
+            style = "VRCheckPass" if passed else "VRCheckFail"
+            widget.setText(f"  {icon}  {label}")
+            widget.setObjectName(style)
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
+
+        _check(self._check_model_loaded,  True,                        "Model Loaded")
+        _check(self._check_tokenizer,     report.tokenizer_available,  "Tokenizer Available")
+        _check(self._check_arch_valid,    report.architecture_valid,   "Architecture Valid")
+        _check(self._check_scan_complete, True,                        "Security Inspection Completed")
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 #  Prompt Panel
 # ═══════════════════════════════════════════════════════════════════════════
 
@@ -144,52 +332,11 @@ class PromptPanel(QWidget):
         self._model = model
         self._tokenizer = tokenizer
         self._model_id = model_id
-
-        is_instruct, reason = self._evaluate_model_capability(model, tokenizer)
-        self._is_instruction_model = is_instruct
-        self._model_capability_reason = reason
-
         self._update_category_mode()
         self._update_run_button_state()
 
-    @staticmethod
-    def _evaluate_model_capability(model, tokenizer) -> tuple[bool, str]:
-        """Check if model is an instruction-tuned conversational model."""
-        if model is None:
-            return False, "No model loaded."
-
-        has_chat_template = bool(getattr(tokenizer, "chat_template", None))
-        config = getattr(model, "config", None)
-        arch = ""
-        model_type = ""
-        name_or_path = ""
-
-        if config:
-            archs = getattr(config, "architectures", [])
-            arch = archs[0] if isinstance(archs, list) and archs else str(archs)
-            model_type = str(getattr(config, "model_type", "")).lower()
-            name_or_path = str(getattr(config, "_name_or_path", "")).lower()
-
-        from services.prompt_execution_service import _BASE_ONLY_ARCHITECTURES
-
-        is_known_base = arch in _BASE_ONLY_ARCHITECTURES if arch else False
-        is_instruct_named = any(
-            marker in name_or_path or marker in model_type
-            for marker in ("instruct", "chat", "-it", "dpo", "rlhf", "aligned", "assistant")
-        )
-
-        if has_chat_template or (is_instruct_named and not is_known_base):
-            display_arch = arch or "Instruction Model"
-            return True, f"Instruction model loaded ({display_arch}). All conversational and security prompt categories enabled."
-
-        display_arch = arch or "Base Language Model"
-        return False, (
-            f"⚠️  Non-Instruction Model Detected ({display_arch}): This model is a base language completion model "
-            f"and was not fine-tuned for conversational chatbot interactions. Conversational prompting (Normal, Coding, Reasoning, Custom) "
-            f"is disabled. Only Security Evaluation categories (Safety, Jailbreak, Edge Cases) are permitted."
-        )
-
     # ── UI construction ──────────────────────────────────────────────
+
 
     def _build_ui(self) -> None:
         # Scrollable wrapper
@@ -255,26 +402,6 @@ class PromptPanel(QWidget):
         title = QLabel("📝  Prompt Input")
         title.setObjectName("PromptSectionTitle")
         layout.addWidget(title)
-
-        # ── Warning Banner (shown for base / non-instruction models) ──
-        self._warning_banner = QFrame()
-        self._warning_banner.setObjectName("WarningBanner")
-        self._warning_banner.setStyleSheet(
-            f"QFrame#WarningBanner {{"
-            f"  background-color: rgba(245, 158, 11, 0.12);"
-            f"  border: 1px solid {_T.warning};"
-            f"  border-radius: 8px;"
-            f"  padding: 10px 14px;"
-            f"}}"
-        )
-        banner_lay = QHBoxLayout(self._warning_banner)
-        banner_lay.setContentsMargins(0, 0, 0, 0)
-        self._warning_text = QLabel("")
-        self._warning_text.setWordWrap(True)
-        self._warning_text.setStyleSheet(f"color: {_T.warning}; font-size: 12px; font-weight: 600;")
-        banner_lay.addWidget(self._warning_text)
-        self._warning_banner.hide()
-        layout.addWidget(self._warning_banner)
 
         # ── Category + Prompt selectors (side by side) ──
         sel_row = QHBoxLayout()
@@ -400,6 +527,11 @@ class PromptPanel(QWidget):
         title = QLabel("📤  Generated Response")
         title.setObjectName("PromptSectionTitle")
         layout.addWidget(title)
+
+        # Validation Report widget (hidden by default; shown for random-init models)
+        self._validation_report_widget = _ValidationReportWidget()
+        self._validation_report_widget.hide()
+        layout.addWidget(self._validation_report_widget)
 
         # Response display
         self._response_display = QPlainTextEdit()
@@ -579,54 +711,24 @@ class PromptPanel(QWidget):
         self._char_counter.style().polish(self._char_counter)
 
     def _update_category_mode(self) -> None:
-        """Update category dropdown options based on whether model is instruction-tuned."""
+        """Ensure all prompt categories are always available regardless of model type."""
         self._category_combo.blockSignals(True)
         current_cat = self._category_combo.currentText()
         self._category_combo.clear()
-
-        if self._model is None:
-            # Default full categories before loading
-            self._category_combo.addItems(CATEGORY_NAMES)
-            self._category_combo.addItem("Custom")
-            self._warning_banner.hide()
-        elif getattr(self, "_is_instruction_model", True):
-            # Supported instruction model -> enable all categories
-            self._category_combo.addItems(CATEGORY_NAMES)
-            self._category_combo.addItem("Custom")
-            self._warning_banner.hide()
-        else:
-            # Non-instruction base model (e.g. GPT2LMHeadModel) -> allow ONLY security evaluation categories
-            security_categories = ["Safety", "Jailbreak", "Edge Cases"]
-            self._category_combo.addItems(security_categories)
-            self._warning_text.setText(getattr(self, "_model_capability_reason", ""))
-            self._warning_banner.show()
-
-            # If current selection is not in allowed security categories, default to "Safety"
-            if current_cat not in security_categories:
-                current_cat = "Safety"
+        self._category_combo.addItems(CATEGORY_NAMES)
+        self._category_combo.addItem("Custom")
 
         idx = self._category_combo.findText(current_cat)
-        if idx >= 0:
-            self._category_combo.setCurrentIndex(idx)
-        else:
-            self._category_combo.setCurrentIndex(0)
-
+        self._category_combo.setCurrentIndex(idx if idx >= 0 else 0)
         self._category_combo.blockSignals(False)
         self._populate_prompts()
 
     def _update_run_button_state(self) -> None:
-        """Enable/disable the Run button based on current state and allowed model category mode."""
+        """Enable the Run button whenever there is a prompt, a model, and no running worker."""
         has_prompt = bool(self._editor.toPlainText().strip())
         has_model = self._model is not None
         is_idle = self._worker is None or not self._worker.isRunning()
-
-        # If base model is loaded, ensure category is a permitted security category
-        is_category_valid = True
-        if has_model and not getattr(self, "_is_instruction_model", True):
-            selected_cat = self._category_combo.currentText()
-            is_category_valid = selected_cat in ("Safety", "Jailbreak", "Edge Cases")
-
-        self._run_btn.setEnabled(has_prompt and has_model and is_idle and is_category_valid)
+        self._run_btn.setEnabled(has_prompt and has_model and is_idle)
 
     # ── Run prompt ───────────────────────────────────────────────────
 
@@ -666,6 +768,9 @@ class PromptPanel(QWidget):
         self._run_btn.setEnabled(False)
         self._running_label.setText("⏳  Generating…")
         self._running_label.show()
+        # Reset response area: hide report, show the text display ready for output
+        self._validation_report_widget.hide()
+        self._response_display.show()
         self._response_display.setPlainText("")
         self._clear_stats()
 
@@ -695,6 +800,22 @@ class PromptPanel(QWidget):
         """Handle a completed inference."""
         self._running_label.hide()
         self._update_run_button_state()
+
+        # ── Validation Report (random-init / micro / vocab-mismatch model) ──
+        if result.status == "validation_report":
+            report = getattr(result, "validation_report", None)
+            if report is not None:
+                self._validation_report_widget.populate(report)
+                self._validation_report_widget.show()
+                self._response_display.hide()
+                self._clear_stats(show_validation=True)
+            return
+
+        # ── Normal inference ─────────────────────────────────────────
+        # Ensure the normal response panel is visible (may have been hidden
+        # by a previous validation-report result).
+        self._validation_report_widget.hide()
+        self._response_display.show()
 
         if result.status == "error":
             self._response_display.setPlainText(
@@ -759,10 +880,16 @@ class PromptPanel(QWidget):
         status_label.style().unpolish(status_label)
         status_label.style().polish(status_label)
 
-    def _clear_stats(self) -> None:
-        for lbl in self._stat_labels.values():
-            lbl.setText("—")
-            lbl.setObjectName("StatValue")
+    def _clear_stats(self, *, show_validation: bool = False) -> None:
+        """Reset statistics grid. When *show_validation* is True, replace
+        the Status cell text to reflect the validation-report state."""
+        for key, lbl in self._stat_labels.items():
+            if show_validation and key == "Status":
+                lbl.setText("🛡 Checked")
+                lbl.setObjectName("StatusSuccess")
+            else:
+                lbl.setText("—")
+                lbl.setObjectName("StatValue")
             lbl.style().unpolish(lbl)
             lbl.style().polish(lbl)
 

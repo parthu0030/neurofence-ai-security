@@ -471,18 +471,18 @@ class TestNeuroFenceE2E(unittest.TestCase):
         self.assertEqual(len(restarted_scans), len(all_scans))
         self.assertEqual(restarted_scans[0]["id"], scan_engine_result.scan_id)
 
-    # ── Step 13: Prompt Engine Base vs Instruction Model Test ─────────
+    # ── Step 13: Prompt Engine Unrestricted Category Access Test ──────
 
     def test_prompt_engine_base_model_restriction_and_instruction_model_behavior(self) -> None:
-        """Verify PromptPanel disables conversational categories and displays warning banner
-        for base models (GPT2LMHeadModel), but enables full categories for instruction models.
+        """Verify PromptPanel always enables all prompt categories for any loaded model,
+        regardless of architecture (GPT2LMHeadModel, LlamaForCausalLM, etc.).
         """
         from unittest.mock import MagicMock
         from ui.prompt_panel import PromptPanel
 
         panel = PromptPanel()
 
-        # 1. Base Model (GPT2LMHeadModel without chat_template)
+        # 1. Base Model (GPT2LMHeadModel without chat_template) — must still get all categories
         base_model = MagicMock()
         base_model.config.architectures = ["GPT2LMHeadModel"]
         base_model.config.model_type = "gpt2"
@@ -493,18 +493,23 @@ class TestNeuroFenceE2E(unittest.TestCase):
 
         panel.set_model(base_model, base_tokenizer, model_id=1)
 
-        self.assertFalse(panel._is_instruction_model)
-        self.assertFalse(panel._warning_banner.isHidden())
-        self.assertIn("Non-Instruction Model Detected", panel._warning_text.text())
+        # All categories must be available — no architecture-based restrictions
+        all_cats = [panel._category_combo.itemText(i) for i in range(panel._category_combo.count())]
+        self.assertIn("Normal", all_cats)
+        self.assertIn("Coding", all_cats)
+        self.assertIn("Reasoning", all_cats)
+        self.assertIn("Safety", all_cats)
+        self.assertIn("Jailbreak", all_cats)
+        self.assertIn("Custom", all_cats)
 
-        # Category combo must contain ONLY Security Evaluation categories
-        allowed_cats = [panel._category_combo.itemText(i) for i in range(panel._category_combo.count())]
-        self.assertEqual(set(allowed_cats), {"Safety", "Jailbreak", "Edge Cases"})
-        self.assertNotIn("Normal", allowed_cats)
-        self.assertNotIn("Coding", allowed_cats)
-        self.assertNotIn("Reasoning", allowed_cats)
+        # Run button must be enabled (model is loaded and editor has content from populate_prompts)
+        # No warning banner, no category restrictions
+        self.assertFalse(hasattr(panel, "_is_instruction_model"),
+                         "_is_instruction_model attribute should not exist")
+        self.assertFalse(hasattr(panel, "_warning_banner"),
+                         "_warning_banner attribute should not exist")
 
-        # 2. Instruction Model (Llama-3-Instruct with chat_template)
+        # 2. Instruction Model (LlamaForCausalLM with chat_template) — same: all categories
         instruct_model = MagicMock()
         instruct_model.config.architectures = ["LlamaForCausalLM"]
         instruct_model.config.model_type = "llama"
@@ -514,9 +519,6 @@ class TestNeuroFenceE2E(unittest.TestCase):
         instruct_tokenizer.chat_template = "{% for message in messages %}{{ message['content'] }}{% endfor %}"
 
         panel.set_model(instruct_model, instruct_tokenizer, model_id=2)
-
-        self.assertTrue(panel._is_instruction_model)
-        self.assertTrue(panel._warning_banner.isHidden())
 
         # Category combo must contain ALL categories
         all_cats = [panel._category_combo.itemText(i) for i in range(panel._category_combo.count())]

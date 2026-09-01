@@ -617,6 +617,76 @@ QPushButton#RunPromptBtn:disabled {{
     font-size: 13px;
     font-weight: 600;
 }}
+
+/* ── Validation Report Card ──────────────────────────────────────── */
+#ValidationReportCard {{
+    background-color: {_T.bg_panel};
+    border: 1px solid rgba(245, 158, 11, 0.35);
+    border-radius: 12px;
+}}
+
+#VRHeader {{
+    color: {_T.text_primary};
+    font-size: 15px;
+    font-weight: 700;
+}}
+
+#VRSubtitle {{
+    color: {_T.text_muted};
+    font-size: 12px;
+}}
+
+#VRDivider {{
+    background-color: {_T.border};
+}}
+
+#VRSectionLabel {{
+    color: {_T.text_muted};
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+}}
+
+#VRStatusBadge {{
+    background-color: rgba(245, 158, 11, 0.15);
+    border: 1px solid rgba(245, 158, 11, 0.5);
+    border-radius: 6px;
+    color: #f59e0b;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 3px 10px;
+}}
+
+#VRReasonText {{
+    color: {_T.text_secondary};
+    font-size: 12px;
+    line-height: 1.5;
+}}
+
+#VRCheckPass {{
+    color: {_T.success};
+    font-size: 12px;
+    font-weight: 600;
+}}
+
+#VRCheckFail {{
+    color: rgba(248, 113, 113, 0.9);
+    font-size: 12px;
+    font-weight: 600;
+}}
+
+#VRRecommendationBox {{
+    background-color: rgba(59, 130, 246, 0.07);
+    border: 1px solid rgba(59, 130, 246, 0.25);
+    border-radius: 8px;
+}}
+
+#VRRecommendationText {{
+    color: {_T.text_secondary};
+    font-size: 12px;
+    line-height: 1.6;
+}}
 """
 
 
