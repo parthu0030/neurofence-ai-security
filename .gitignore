@@ -1,0 +1,50 @@
+# Python bytecode
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Build / distribution
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Test / type / lint caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# IDE settings
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Application data
+NeuroFence/logs/*.log
+NeuroFence/reports/*.pdf
+NeuroFence/reports/*.csv
+NeuroFence/reports/*.xlsx
+NeuroFence/uploads/*
+!NeuroFence/uploads/.gitkeep
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Environment files
+.env
+.env.*
