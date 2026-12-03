@@ -41,6 +41,8 @@ NeuroFence/reports/*.csv
 NeuroFence/reports/*.xlsx
 NeuroFence/uploads/*
 !NeuroFence/uploads/.gitkeep
+NeuroFence/database/*.db
+NeuroFence/models/
 *.db-wal
 *.db-shm
 *.db-journal
@@ -48,3 +50,11 @@ NeuroFence/uploads/*
 # Environment files
 .env
 .env.*
+
+# Model weights (large binaries; upload them at runtime instead)
+*.safetensors
+*.pt
+*.bin
+
+# Logs
+*.log

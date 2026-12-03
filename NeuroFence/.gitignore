@@ -41,6 +41,8 @@ reports/*.csv
 reports/*.xlsx
 uploads/*
 !uploads/.gitkeep
+database/*.db
+models/
 *.db-wal
 *.db-shm
 *.db-journal
@@ -48,3 +50,11 @@ uploads/*
 # Environment files
 .env
 .env.*
+
+# Model weights (large binaries; upload them at runtime instead)
+*.safetensors
+*.pt
+*.bin
+
+# Logs
+*.log
